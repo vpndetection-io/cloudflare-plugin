@@ -216,6 +216,7 @@ async function setup(request: Request, runtime: Runtime): Promise<Response> {
         plan: 'name' in plan ? plan.name : undefined,
         keyError: 'error' in plan ? plan.error : undefined,
         ip: lookup.ip,
+        ...(lookup.error === undefined ? {} : { lookupError: describe(lookup.error) }),
         signals: verdict.signals,
         outcome: outcome(verdict, settings),
     });
@@ -246,6 +247,8 @@ function describe(err: unknown): string {
             return 'the API refused the key';
         case 'network':
             return 'the API could not be reached';
+        case 'quota_exceeded':
+            return 'your organization\'s lookups with every field are used until they renew or the plan is raised';
         default:
             return err.message;
         }

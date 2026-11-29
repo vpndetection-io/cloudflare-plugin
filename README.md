@@ -32,7 +32,7 @@ Every setting has a default, so the deploy asks only for your API key. To change
 | `ALLOW_PATHS` | | Path prefixes never checked, such as `/webhooks/, /robots.txt` |
 | `BLOCK_MESSAGE` | | The sentence a refused visitor reads, in place of one naming what was found |
 | `TURNSTILE_SITE_KEY` | | Your Turnstile widget's site key, for `challenge` |
-| `FAIL_CLOSED` | `false` | `true` refuses visitors while the API can't be reached |
+| `FAIL_CLOSED` | `false` | `true` refuses visitors while a lookup fails, as when the API can't be reached or your organization's lookups with every field are used |
 | `FORWARD` | `true` | Whether each answer reaches your site in the `X-VPNDetection` header |
 | `TIMEOUT_MS` | `2500` | How long a lookup may hold a request before the Worker gives up on it |
 | `CACHE_TTL` | `3600` | How long an answer is kept, in seconds |
@@ -54,9 +54,9 @@ Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and y
 | `smtp` | Addresses that run a mail server, which home and mobile connections can't | A paid plan |
 | `spoofed` | A client whose `User-Agent` names a crawler, such as Googlebot, from an address that crawler doesn't use | A paid plan |
 
-A free key's full answers, its first lookups each day, cover every signal. Its other answers from the [free plan](https://vpndetection.io/pricing) carry the basics, which lack the signals the table lists under a paid plan, `vpn` included, so those never match, and the Worker logs that once. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
+A free key's full answers, its first lookups each day, cover every signal. Past them, the [free plan](https://vpndetection.io/pricing) answers with the basics, which lack the signals the table lists under a paid plan, `vpn` included, and the Worker counts such a lookup as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
 
-**Search engines' crawlers are never refused.** On a paid plan or a free key's full answers, an address whose bot operator vouches for it, such as Googlebot's, passes whatever it matched. The basics answer none of the signals a crawler's address matches, such as `hosting`.
+**Search engines' crawlers are never refused.** On a paid plan or a free key's full answers, an address whose bot operator vouches for it, such as Googlebot's, passes whatever it matched.
 
 **`spoofed` catches a forged crawler**, a scraper that calls itself Googlebot to get past rules that let crawlers in. It's off unless `BLOCK` names it. While it's on, a lookup also sends the visitor's `User-Agent` when it names a crawler, never a browser's. An address is looked up with at most four crawler agents an hour, or while its answers are cached when `CACHE_TTL` is longer, and a crawler it claims past those is judged spoofed if one before it was.
 
@@ -91,7 +91,7 @@ if ($lookup && $lookup['matched']) {
 
 The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. Requests for static files (`.css`, `.js`, images and fonts) and `OPTIONS` requests are passed on without a lookup. Every request on the route still counts against your Workers plan. To keep a path off the Worker altogether, such as `example.com/assets/*`, add a route for it with no Worker: the most specific route wins.
 
-If the API doesn't answer within `TIMEOUT_MS`, or answers with an error, the visitor is let through and the header says why, unless `FAIL_CLOSED` is `true`. A setting that's wrong stops the Worker checking anyone until it's fixed, and the page at its `workers.dev` address names the setting. Each refusal, challenge and logged match is a line in the Worker's logs, under **Workers & Pages** > **vpndetection** > **Logs**.
+If the API doesn't answer within `TIMEOUT_MS`, or answers with an error, the visitor is let through and the header says why, unless `FAIL_CLOSED` is `true`. Once your organization's lookups with every field are used, a free key's for the day or a paid plan's for its period, the API answers with the basics, and the Worker treats each such lookup as failed too: the header's `error` is `quota_exceeded`, the Worker logs it at error level once a minute, and the page at its `workers.dev` address says so. A setting that's wrong stops the Worker checking anyone until it's fixed, and the page at its `workers.dev` address names the setting. Each refusal, challenge and logged match is a line in the Worker's logs, under **Workers & Pages** > **vpndetection** > **Logs**.
 
 ## Updating
 

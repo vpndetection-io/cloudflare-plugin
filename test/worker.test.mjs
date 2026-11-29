@@ -16,6 +16,7 @@ const VPN = '185.65.134.1';
 const CLEAN = '81.2.69.142';
 const CRAWLER = '66.249.66.1';
 const RELAY = '172.225.46.64';
+const CAPPED = '45.33.32.158';
 const BROWSER = { accept: 'text/html,application/xhtml+xml' };
 const GOOGLEBOT = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36';
@@ -46,8 +47,8 @@ const ANSWERS = {
     // Googlebot's address as the free plan answered it until spec 2026.11.26: the network's type, no is_bot.
     '66.249.66.3': { ...FREE, ip: '66.249.66.3', asn: { ...FREE.asn, type: 'hosting' } },
     '45.33.32.157': { ...NEUTRAL, ip: '45.33.32.157', is_hosting: true },
-    // A free key's answer past its organization's full answers for the day: the basics, with no is_vpn.
-    '45.33.32.158': { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
+    // An answer past the organization's lookups with every field: the basics, with no is_vpn.
+    [CAPPED]: { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
         cap_reached: true },
 };
 // Googlebot's network, vouched for, from an address the stub's agent check does not bear Googlebot out on.
@@ -279,13 +280,27 @@ describe('signals', () => {
         assert.equal(forwarded(origin).result.ip, '45.33.32.156');
     });
 
-    test('a free key\'s answer past its day\'s full answers, without is_vpn, is read and matches no VPN', async () => {
+    test('a capped answer is a failed lookup: let through, named in the header, logged at error level', async () => {
+        stub = freshStub();
+        const logs = [];
+        const mf = await worker({ BLOCK: 'vpn' }, { handleStructuredLogs: (log) => logs.push(log) });
+        for (let i = 0; i < 2; i++) {
+            const { response, origin } = await visit(mf, CAPPED);
+            assert.equal(response.status, 200);
+            assert.equal(forwarded(origin).error, 'quota_exceeded');
+            assert.equal(forwarded(origin).result, undefined);
+        }
+        const errors = logs.filter((log) => log.level === 'error' && log.message.includes('quota_exceeded'));
+        assert.equal(errors.length, 1, 'once a minute, not once a request');
+    });
+
+    test('FAIL_CLOSED refuses a capped lookup', async () => {
         stub = freshStub();
         const mf = await worker({ BLOCK: 'vpn', FAIL_CLOSED: 'true' });
-        const { response, origin } = await visit(mf, '45.33.32.158');
-        assert.equal(response.status, 200);
-        assert.equal(forwarded(origin).error, undefined);
-        assert.deepEqual(forwarded(origin).signals, []);
+        const { response, body, origin } = await visit(mf, CAPPED);
+        assert.equal(response.status, 403);
+        assert.match(body, /couldn&#39;t check your connection/);
+        assert.equal(origin, undefined);
     });
 
     test('a refusal names what was found, and asks to turn off only what a visitor can', async () => {
@@ -560,6 +575,15 @@ describe('setup page', () => {
         assert.equal(response.status, 200);
         assert.match(body, /Accepted, on the Starter plan\./);
         assert.match(body, /matched vpn, so on your site\s+the Worker would refuse you/);
+    });
+
+    test('it says why the reader\'s lookup failed when the organization\'s full lookups are used', async () => {
+        stub = freshStub();
+        const mf = await worker();
+        const response = await mf.dispatchFetch(`${SETUP}/`, { headers: { 'CF-Connecting-IP': CAPPED, ...BROWSER } });
+        const body = await response.text();
+        assert.match(body, /couldn't be looked up: your organization&#39;s lookups with every field are used/);
+        assert.match(body, /the Worker would let you through/);
     });
 
     test('it names every setting that is wrong', async () => {

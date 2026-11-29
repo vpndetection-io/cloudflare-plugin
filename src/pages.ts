@@ -62,6 +62,8 @@ export interface SetupReport {
     plan?: string;
     keyError?: string;
     ip?: string;
+    /** Why the reader's own lookup failed, when it did. */
+    lookupError?: string;
     signals?: string[];
     outcome?: string;
 }
@@ -83,9 +85,12 @@ export function setupPage(report: SetupReport): Response {
         const signals = report.signals === undefined || report.signals.length === 0
             ? 'nothing the Worker acts on'
             : esc(report.signals.join(', '));
+        const found = report.lookupError === undefined
+            ? `matched ${signals}, so`
+            : `couldn't be looked up: ${esc(report.lookupError)}. So`;
         rows.push(`<h2>API key</h2><p>${key}</p>
 <h2>Your connection</h2>
-<p>Your address, <code>${esc(report.ip ?? 'unknown')}</code>, matched ${signals}, so on your site
+<p>Your address, <code>${esc(report.ip ?? 'unknown')}</code>, ${found} on your site
 the Worker would ${esc(report.outcome ?? 'let you through')}.</p>`);
     }
     const body = `<h1>VPNDetection is running</h1>
