@@ -48,7 +48,7 @@ const ANSWERS = {
     '45.33.32.157': { ...NEUTRAL, ip: '45.33.32.157', is_hosting: true },
     // A free key's answer past its organization's full answers for the day: the basics, with no is_vpn.
     '45.33.32.158': { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
-        trial_expired: true },
+        cap_reached: true },
 };
 // Googlebot's network, vouched for, from an address the stub's agent check does not bear Googlebot out on.
 ANSWERS['66.249.66.2'] = { ...ANSWERS[CRAWLER], ip: '66.249.66.2' };

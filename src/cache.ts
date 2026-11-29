@@ -41,8 +41,8 @@ export function edgeCachedFetch(apiKey: string, ttlS: number): typeof fetch {
 
 function lifeSeconds(body: string, ttlS: number): number {
     try {
-        const answer = JSON.parse(body) as { trial_expired?: unknown; cap_reached?: unknown };
-        if (answer.trial_expired === true || answer.cap_reached === true) {
+        const answer = JSON.parse(body) as { cap_reached?: unknown };
+        if (answer.cap_reached === true) {
             return Math.min(ttlS, SHORT_LIFE_S);
         }
     } catch {
