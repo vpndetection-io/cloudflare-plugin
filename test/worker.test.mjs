@@ -46,6 +46,9 @@ const ANSWERS = {
     // Googlebot's address as the free plan answered it until spec 2026.11.26: the network's type, no is_bot.
     '66.249.66.3': { ...FREE, ip: '66.249.66.3', asn: { ...FREE.asn, type: 'hosting' } },
     '45.33.32.157': { ...NEUTRAL, ip: '45.33.32.157', is_hosting: true },
+    // A free key's answer past its organization's full answers for the day: the basics, with no is_vpn.
+    '45.33.32.158': { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
+        trial_expired: true },
 };
 // Googlebot's network, vouched for, from an address the stub's agent check does not bear Googlebot out on.
 ANSWERS['66.249.66.2'] = { ...ANSWERS[CRAWLER], ip: '66.249.66.2' };
@@ -274,6 +277,15 @@ describe('signals', () => {
         assert.equal(response.status, 200);
         assert.equal(forwarded(origin).error, undefined);
         assert.equal(forwarded(origin).result.ip, '45.33.32.156');
+    });
+
+    test('a free key\'s answer past its day\'s full answers, without is_vpn, is read and matches no VPN', async () => {
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'vpn', FAIL_CLOSED: 'true' });
+        const { response, origin } = await visit(mf, '45.33.32.158');
+        assert.equal(response.status, 200);
+        assert.equal(forwarded(origin).error, undefined);
+        assert.deepEqual(forwarded(origin).signals, []);
     });
 
     test('a refusal names what was found, and asks to turn off only what a visitor can', async () => {
