@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.2.0 - 2026-11-29
+
+### Breaking changes
+
+- Bundle vpndetection 6.0.0: a capped lookup fails, logged at error level ([`379b026`](https://github.com/vpndetection-io/cloudflare-plugin/commit/379b02654e19c25fe413fd6152dd8776f0cd34c6))
+  - Once your organization's lookups with every field are used, each lookup counts as failed: the visitor is let through, or refused with `FAIL_CLOSED`, the header's `error` is `quota_exceeded`, the Worker logs it at error level once a minute, and its `workers.dev` page says so.
+
+### Fixes
+
+- Keep a capped answer a minute on cap_reached alone ([`3cd2d9d`](https://github.com/vpndetection-io/cloudflare-plugin/commit/3cd2d9d52b4fe218b56c4395b61553fe4b8f5e62))
+
 ## 1.1.5 - 2026-11-29
 
 ### Fixes
