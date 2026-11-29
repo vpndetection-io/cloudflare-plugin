@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.5 - 2026-11-29
+
+### Fixes
+
+- Bundle vpndetection 5.24.0, which reads an answer without is_vpn, and build with wrangler 4.166.0 ([`1b5f173`](https://github.com/vpndetection-io/cloudflare-plugin/commit/1b5f1738c1cf4f1ed8fe30ab75efcfbf478a851b))
+
 ## 1.1.4 - 2026-11-27
 
 ### Fixes
