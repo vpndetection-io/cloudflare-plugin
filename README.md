@@ -7,6 +7,8 @@ The official [VPNDetection](https://vpndetection.io) Worker for Cloudflare block
 
 Cloudflare's own lists of VPN and anonymizer addresses come with its Enterprise plan alone. This Worker checks each visitor's address with the VPNDetection API on the Free, Pro and Business plans too, and blocks the request, asks for a Turnstile check, or passes it on marked. It works in front of any site behind Cloudflare, whatever runs it.
 
+![The Worker deployed with the Deploy to Cloudflare button and routed in front of example.com, then a visitor on a VPN refused and let in once it's off](https://raw.githubusercontent.com/vpndetection-io/cloudflare-plugin/main/assets/demo.gif)
+
 ## Getting Started
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/vpndetection-io/cloudflare-plugin)
