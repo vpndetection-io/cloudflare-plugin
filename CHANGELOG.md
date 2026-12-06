@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.3.0 - 2026-12-06
+
+### Features
+
+- Signals: ispproxy, a proxy in a datacenter on an ISP's address space ([`d98560c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d98560cd0e0ce659686ca7507e3b992229d91e7b))
+  - `BLOCK` can name `ispproxy`, off unless named. `PROXY_MIN_HITS` leaves it alone. A paid plan answers it.
+
+### Fixes
+
+- Build with vpndetection 6.1.0 and wrangler 4.169.1 ([`10c42fa`](https://github.com/vpndetection-io/cloudflare-plugin/commit/10c42fa3bf27f374ccb26e0a9228e216543b9551))
+- README: a free key answers vpn, tor and relay on its monthly quota ([`f0a2c7d`](https://github.com/vpndetection-io/cloudflare-plugin/commit/f0a2c7da3b0eb4c158d601705d13edcffde6e592))
+
 ## 1.2.1 - 2026-12-01
 
 ### Fixes
