@@ -57,7 +57,7 @@ Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and y
 | `smtp` | Addresses that run a mail server, which home and mobile connections can't | A paid plan |
 | `spoofed` | A client whose `User-Agent` names a crawler, such as Googlebot, from an address that crawler doesn't use | A paid plan |
 
-A free key, on the [free plan](https://vpndetection.io/pricing), answers `vpn`, `tor` and `relay` on your organization's monthly quota, and never the signals the table lists under a paid plan. Past the quota the API refuses each lookup until the quota resets, and the Worker counts it as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
+A free key, on the [free plan](https://vpndetection.io/pricing), answers `vpn`, `tor` and `relay` on your organization's quota, and never the signals the table lists under a paid plan. Past the quota the API refuses each lookup until the quota resets, and the Worker counts it as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
 
 **Search engines' crawlers are never refused.** On a paid plan, an address whose bot operator vouches for it, such as Googlebot's, passes whatever it matched.
 
