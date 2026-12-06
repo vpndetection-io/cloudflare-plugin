@@ -53,6 +53,7 @@ Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and y
 | `resproxy` | Home connections rented out as proxies | A paid plan |
 | `mobproxy` | Phone connections rented out as proxies, whose addresses carriers share with ordinary customers | A paid plan |
 | `dcproxy` | Proxies running in datacenters | A paid plan |
+| `ispproxy` | Proxies running in datacenters on address space an internet service provider registers or announces, which look like home connections to a lookup that reads only the network | A paid plan |
 | `smtp` | Addresses that run a mail server, which home and mobile connections can't | A paid plan |
 | `spoofed` | A client whose `User-Agent` names a crawler, such as Googlebot, from an address that crawler doesn't use | A paid plan |
 

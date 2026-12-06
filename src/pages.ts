@@ -10,6 +10,7 @@ const LABELS: Record<string, { phrase: string; off: boolean }> = {
     resproxy: { phrase: 'through a proxy', off: true },
     mobproxy: { phrase: 'through a proxy', off: true },
     dcproxy: { phrase: 'through a proxy', off: true },
+    ispproxy: { phrase: 'through a proxy', off: true },
     relay: { phrase: 'through a privacy relay such as iCloud Private Relay', off: true },
     hosting: { phrase: 'from a hosting or cloud network', off: false },
     smtp: { phrase: 'from a mail server', off: false },

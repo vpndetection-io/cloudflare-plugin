@@ -34,6 +34,7 @@ const NEUTRAL = Object.fromEntries(Object.entries(PAID).map(([k, v]) => {
     return [k, Array.isArray(v) ? [] : (v !== null && typeof v === 'object' && !['location', 'asn', 'company',
         'abuse'].includes(k) ? {} : v)];
 }));
+const ISP_PROXY = '45.33.32.160';
 const ANSWERS = {
     [VPN]: PAID,
     [CLEAN]: { ...NEUTRAL, ip: CLEAN, is_resproxy: true, resproxy: { provider: 'example', hits: 5 } },
@@ -47,6 +48,10 @@ const ANSWERS = {
     // Googlebot's address as the free plan answered it until spec 2026.11.26: the network's type, no is_bot.
     '66.249.66.3': { ...FREE, ip: '66.249.66.3', asn: { ...FREE.asn, type: 'hosting' } },
     '45.33.32.157': { ...NEUTRAL, ip: '45.33.32.157', is_hosting: true },
+    [ISP_PROXY]: {
+        ...NEUTRAL, ip: ISP_PROXY, is_ispproxy: true,
+        ispproxy: { provider: 'example', provider_name: 'Example', confidence: 'high', first_seen: '2026-11-20', last_seen: '2026-12-04' },
+    },
     // An answer past the organization's lookups with every field: the basics, with no is_vpn.
     [CAPPED]: { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
         cap_reached: true },
@@ -244,6 +249,16 @@ describe('signals', () => {
         assert.equal((await visit(at, CLEAN)).response.status, 403);
         const above = await worker({ BLOCK: 'resproxy', PROXY_MIN_HITS: '6' });
         assert.equal((await visit(above, CLEAN)).response.status, 200);
+    });
+
+    test('an ISP proxy is its own signal, which PROXY_MIN_HITS leaves alone', async () => {
+        stub = freshStub();
+        const isp = await worker({ BLOCK: 'ispproxy', PROXY_MIN_HITS: '50' });
+        assert.equal((await visit(isp, ISP_PROXY)).response.status, 403);
+        const logged = await worker({ BLOCK: 'ispproxy', ACTION: 'log' });
+        assert.deepEqual(forwarded((await visit(logged, ISP_PROXY)).origin).signals, ['ispproxy']);
+        const dc = await worker({ BLOCK: 'dcproxy' });
+        assert.equal((await visit(dc, ISP_PROXY)).response.status, 200);
     });
 
     test('a verified bot is never refused, even on a hosting network', async () => {

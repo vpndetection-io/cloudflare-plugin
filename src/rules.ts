@@ -117,6 +117,8 @@ function termFor(signal: Signal, result: Result, minHits: number): BlockConditio
         return minHits > 1 ? { isMobproxy: true, mobproxy: { hits: { gte: minHits } } } : { isMobproxy: true };
     case 'dcproxy':
         return minHits > 1 ? { isDcproxy: true, dcproxy: { hits: { gte: minHits } } } : { isDcproxy: true };
+    case 'ispproxy':
+        return { isIspproxy: true };
     case 'hosting':
         if (result.isRelay === true) {
             return null;

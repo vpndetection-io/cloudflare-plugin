@@ -6,7 +6,7 @@ import * as z from 'zod/mini';
  * visitor's `User-Agent` with the lookup, and only while `BLOCK` names it.
  */
 export const SIGNALS = [
-    'vpn', 'tor', 'pubproxy', 'resproxy', 'mobproxy', 'dcproxy', 'hosting', 'relay', 'smtp', 'spoofed',
+    'vpn', 'tor', 'pubproxy', 'resproxy', 'mobproxy', 'dcproxy', 'ispproxy', 'hosting', 'relay', 'smtp', 'spoofed',
 ] as const;
 export type Signal = (typeof SIGNALS)[number];
 
