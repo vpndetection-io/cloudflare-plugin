@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.3.4 - 2026-12-16
+
+### Fixes
+
+- Build with wrangler 4.172.1 ([`4e5d5e9`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4e5d5e9f43888a2033a44734ae3a6174f7b33ee1))
+
 ## 1.3.3 - 2026-12-14
 
 ### Fixes
