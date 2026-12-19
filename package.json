@@ -27,7 +27,7 @@
     },
     "dependencies": {
         "ip-address": "^10.7.6",
-        "vpndetection": "^6.2.0",
+        "vpndetection": "^6.2.1",
         "zod": "^4.6.7"
     },
     "devDependencies": {
