@@ -1,9 +1,9 @@
-# [<img src="https://s3.vpndetection.io/vpndetection-public/brand/mark.svg" alt="VPNDetection" height="28"/>](https://vpndetection.io/) VPNDetection Cloudflare Worker
+# [<img src="https://s3.vpndetection.io/vpndetection-public/brand/mark.svg" alt="VPNDetection" height="28"/>](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) VPNDetection Cloudflare Worker
 
 [![release](https://img.shields.io/github/v/release/vpndetection-io/cloudflare-plugin)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/vpndetection-io/cloudflare-plugin)](LICENSE)
 
-The official [VPNDetection](https://vpndetection.io) Worker for Cloudflare blocks VPNs, proxies and Tor at Cloudflare's edge, on any plan, before a request reaches your site.
+The official [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) Worker for Cloudflare blocks VPNs, proxies and Tor at Cloudflare's edge, on any plan, before a request reaches your site.
 
 Cloudflare's own lists of VPN and anonymizer addresses come with its Enterprise plan alone. This Worker checks each visitor's address with the VPNDetection API on the Free, Pro and Business plans too, and blocks the request, asks for a Turnstile check, or passes it on marked. It works in front of any site behind Cloudflare, whatever runs it.
 
@@ -13,7 +13,7 @@ Cloudflare's own lists of VPN and anonymizer addresses come with its Enterprise 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/vpndetection-io/cloudflare-plugin)
 
-1. Create an API key in the [VPNDetection console](https://app.vpndetection.io). An account is free, and so is the plan it starts on.
+1. Create an API key in the [VPNDetection console](https://app.vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin). An account is free, and so is the plan it starts on.
 2. Click **Deploy to Cloudflare** above. Cloudflare copies this repository into your GitHub or GitLab account, asks for your API key, and deploys the Worker.
 3. Open the Worker's `workers.dev` address, which the deploy shows. The page there says whether your key works and what the Worker makes of your own connection.
 4. Put the Worker in front of your site. In the Cloudflare dashboard, open **Workers & Pages**, select **vpndetection**, then **Settings** > **Domains & Routes** > **Add** > **Route**. Pick your zone, enter `example.com/*` with your own domain, and select **Add route**; a site on subdomains too takes a second route, `*.example.com/*`. The Worker sees only traffic whose DNS record is proxied through Cloudflare, the orange cloud.
@@ -57,7 +57,7 @@ Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and y
 | `smtp` | Addresses that run a mail server, which home and mobile connections can't | A paid plan |
 | `spoofed` | A client whose `User-Agent` names a crawler, such as Googlebot, from an address that crawler doesn't use | A paid plan |
 
-A free key, on the [free plan](https://vpndetection.io/pricing), answers `vpn`, `tor` and `relay` on your organization's quota, and never the signals the table lists under a paid plan. Past the quota the API refuses each lookup until the quota resets, and the Worker counts it as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
+A free key, on the [free plan](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin), answers `vpn`, `tor` and `relay` on your organization's quota, and never the signals the table lists under a paid plan. Past the quota the API refuses each lookup until the quota resets, and the Worker counts it as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
 
 **Search engines' crawlers are never refused.** On a paid plan, an address whose bot operator vouches for it, such as Googlebot's, passes whatever it matched.
 
@@ -134,7 +134,7 @@ There are official VPNDetection client libraries available for many languages in
 
 VPN Detection API: Accurate anonymity detection identifying VPNs, residential proxies, hosting servers, Tor nodes, CDNs, relays and more.
 
-[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.vpndetection.io/vpndetection-public/brand/logo-dark.svg"><img src="https://s3.vpndetection.io/vpndetection-public/brand/logo.svg" alt="VPNDetection" height="40"/></picture>](https://vpndetection.io/)
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.vpndetection.io/vpndetection-public/brand/logo-dark.svg"><img src="https://s3.vpndetection.io/vpndetection-public/brand/logo.svg" alt="VPNDetection" height="40"/></picture>](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin)
 
 ## License
 
