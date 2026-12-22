@@ -46,7 +46,7 @@ Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and y
 | Signal | Matches | Plan |
 | --- | --- | --- |
 | `vpn` | Commercial and self-hosted VPN servers | Every plan |
-| `tor` | Tor exit and relay nodes | Every plan |
+| `tor` | Tor nodes | Every plan |
 | `relay` | iCloud Private Relay and company web gateways, mostly ordinary people | Every plan |
 | `hosting` | Servers at hosting and cloud providers, where bots and scripts run | A paid plan |
 | `pubproxy` | Open proxies anyone can connect through | A paid plan |
