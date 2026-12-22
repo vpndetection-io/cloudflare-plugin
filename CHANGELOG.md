@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.3.7 - 2026-12-22
+
+### Fixes
+
+- Build with vpndetection 6.2.2 ([`572a21a`](https://github.com/vpndetection-io/cloudflare-plugin/commit/572a21ab58b11078208e0eed73f1b9fc352f84b5))
+
 ## 1.3.6 - 2026-12-19
 
 ### Fixes
