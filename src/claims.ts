@@ -1,6 +1,6 @@
 import { MAX_AGENTS_PER_ADDRESS, namesCrawler } from 'vpndetection/middleware';
 
-import { digest } from './cache.js';
+import { cached, digest } from './cache.js';
 import type { Claim } from './rules.js';
 
 /**
@@ -35,7 +35,9 @@ interface Seen {
  * {@link MAX_AGENTS_PER_ADDRESS} of them for `ttlS` seconds, an hour at least. Past that, a claim is judged
  * spoofed where one of the address's earlier ones was.
  */
-export function crawlerClaims(apiKey: string, baseUrl: string, ttlS: number): Claims {
+export function crawlerClaims(
+    apiKey: string, baseUrl: string, ttlS: number, warn: (message: string) => void,
+): Claims {
     const keptS = Math.max(ttlS, AGENTS_TTL_S);
     let keyTag: string | undefined;
     const keyOf = async (ip: string): Promise<Request> => {
@@ -51,7 +53,7 @@ export function crawlerClaims(apiKey: string, baseUrl: string, ttlS: number): Cl
                 return { agent: userAgent, claim: { sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
-            const seen = await read(await keyOf(ip));
+            const seen = await read(await keyOf(ip), warn);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return { agent: userAgent, tag: tag, claim: { sent: true, spoofedBefore: seen.spoofed } };
             }
@@ -62,7 +64,7 @@ export function crawlerClaims(apiKey: string, baseUrl: string, ttlS: number): Cl
                 return;
             }
             const key = await keyOf(ip);
-            const seen = await read(key);
+            const seen = await read(key, warn);
             const known = seen.agents.includes(planned.tag);
             const spoofed = seen.spoofed || verdict === 'spoofed';
             if (known && spoofed === seen.spoofed) {
@@ -77,8 +79,8 @@ export function crawlerClaims(apiKey: string, baseUrl: string, ttlS: number): Cl
     };
 }
 
-async function read(key: Request): Promise<Seen> {
-    const hit = await caches.default.match(key);
+async function read(key: Request, warn: (message: string) => void): Promise<Seen> {
+    const hit = await cached(key, warn);
     if (hit === undefined) {
         return { agents: [], spoofed: false };
     }

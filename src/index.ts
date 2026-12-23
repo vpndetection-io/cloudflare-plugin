@@ -130,7 +130,7 @@ function runtimeFor(env: Env): Runtime {
             apiKey: settings.apiKey,
             baseUrl: settings.baseUrl,
             cache: settings.cacheTtl === 0 ? false : { ttlMs: settings.cacheTtl * 1000 },
-            fetch: tagged(edgeCachedFetch(settings.apiKey, settings.cacheTtl)),
+            fetch: tagged(edgeCachedFetch(settings.apiKey, settings.cacheTtl, warn)),
             retries: 0,
             timeoutMs: settings.timeoutMs,
         });
@@ -141,7 +141,7 @@ function runtimeFor(env: Env): Runtime {
             allowBots: spoofed, onMissingField: 'ignore',
         }, clientIp, (request) => sentAgents.get(request));
         const claims = spoofed
-            ? crawlerClaims(settings.apiKey, settings.baseUrl ?? DEFAULT_BASE_URL, settings.cacheTtl)
+            ? crawlerClaims(settings.apiKey, settings.baseUrl ?? DEFAULT_BASE_URL, settings.cacheTtl, warn)
             : undefined;
         runtime = {
             ok: true, settings: settings, client: client, core: core, warn: warn,

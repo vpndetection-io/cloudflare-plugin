@@ -13,6 +13,7 @@ const SITE = 'https://example.com';
 const SETUP = 'https://vpndetection.someone.workers.dev';
 const KEY = 'test-key';
 const VPN = '185.65.134.1';
+const VPN_V6 = '2a03:1b20:3:f011::a01d';
 const CLEAN = '81.2.69.142';
 const CRAWLER = '66.249.66.1';
 const RELAY = '172.225.46.64';
@@ -56,8 +57,12 @@ const ANSWERS = {
     [CAPPED]: { ...Object.fromEntries(Object.entries(FREE).filter(([k]) => k !== 'is_vpn')), ip: '45.33.32.158',
         cap_reached: true },
 };
+ANSWERS[VPN_V6] = { ...ANSWERS[VPN], ip: VPN_V6 };
+ANSWERS['81.2.69.143'] = { ...ANSWERS[CLEAN], ip: '81.2.69.143' };
 // Googlebot's network, vouched for, from an address the stub's agent check does not bear Googlebot out on.
 ANSWERS['66.249.66.2'] = { ...ANSWERS[CRAWLER], ip: '66.249.66.2' };
+
+const BUNDLE = new URL('../dist/index.js', import.meta.url).pathname;
 
 let stub = freshStub();
 function freshStub() {
@@ -86,6 +91,9 @@ async function outbound(request) {
         }
         if (stub.apiStatus !== 200) {
             return Response.json({ rc: 'INTERNAL' }, { status: stub.apiStatus });
+        }
+        if (stub.apiBody !== undefined) {
+            return new Response(stub.apiBody, { headers: { 'content-type': 'application/json' } });
         }
         const ip = decodeURIComponent(url.pathname.slice(1));
         const answer = ANSWERS[ip];
@@ -122,10 +130,13 @@ after(async () => {
     await Promise.all(workers.map((mf) => mf.dispose()));
 });
 
-async function worker(vars = {}, options = {}) {
+// `prelude` runs in the Worker ahead of its own code.
+async function worker(vars = {}, { prelude, ...options } = {}) {
     const mf = new Miniflare(convertV4MiniflareOptions({
         modules: true,
-        scriptPath: new URL('../dist/index.js', import.meta.url).pathname,
+        ...(prelude === undefined
+            ? { scriptPath: BUNDLE }
+            : { script: `${prelude}\n${await readFile(BUNDLE, 'utf8')}` }),
         compatibilityDate: compatibilityDate,
         // A setting given as undefined is left out, as the Deploy button leaves every one but the key.
         // The lookup gets the longest wait allowed: on a busy machine a Worker's first one can take seconds, and past
@@ -512,6 +523,51 @@ describe('caching', () => {
         } finally {
             await rm(dir, { recursive: true, force: true });
         }
+    });
+
+    test('an IPv6 visitor\'s answer is kept in the data center cache too', async () => {
+        stub = freshStub();
+        const dir = await mkdtemp(join(tmpdir(), 'cf-cache-'));
+        try {
+            const first = await worker({}, { resourcePersistencePath: dir });
+            assert.equal((await visit(first, VPN_V6)).response.status, 403);
+            const second = await worker({}, { resourcePersistencePath: dir });
+            assert.equal((await visit(second, VPN_V6)).response.status, 403);
+            assert.equal(stub.lookups, 1);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('a 200 that is not a JSON object is never kept', async () => {
+        for (const bad of ['<html>maintenance</html>', 'null']) {
+            stub = freshStub();
+            stub.apiBody = bad;
+            const dir = await mkdtemp(join(tmpdir(), 'cf-cache-'));
+            try {
+                const first = await worker({}, { resourcePersistencePath: dir });
+                assert.notEqual(forwarded((await visit(first, VPN)).origin).error, undefined, bad);
+                stub.apiBody = undefined;
+                const second = await worker({}, { resourcePersistencePath: dir });
+                assert.equal((await visit(second, VPN)).response.status, 403, bad);
+            } finally {
+                await rm(dir, { recursive: true, force: true });
+            }
+        }
+    });
+
+    test('a cache that throws fails no lookup, a crawler\'s included', async () => {
+        const broken = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async () => { throw new Error('cache down'); }, put: async () => { throw new Error('cache down'); },
+        } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'vpn,spoofed' }, { prelude: broken });
+        assert.equal((await visit(mf, VPN)).response.status, 403);
+        const forged = await visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } });
+        assert.equal(forged.response.status, 403);
+        const clean = await visit(mf, '81.2.69.143');
+        assert.equal(clean.response.status, 200);
+        assert.equal(forwarded(clean.origin).error, undefined);
     });
 
     test('each API request names the Worker and its version', async () => {
