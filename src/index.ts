@@ -6,7 +6,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { edgeCachedFetch } from './cache.js';
 import { hasPass, verify, VERIFY_PATH } from './challenge.js';
 import { crawlerClaims, type Claims } from './claims.js';
-import { inRanges, parseEnv, type Env, type Settings } from './config.js';
+import { isAllowed, parseEnv, type Env, type Settings } from './config.js';
 import { challengePage, refusal, setupPage } from './pages.js';
 import { judge, type Claim, type Verdict } from './rules.js';
 
@@ -66,7 +66,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const outcome = await verify(request, ip, turnstile.secretKey);
         return outcome.passed ? outcome.response : challengePage(request, ip, turnstile.siteKey, outcome.back);
     }
-    if (unchecked(request, url, ip, settings)) {
+    if (request.method === 'OPTIONS' || isAllowed(settings, ip, request.url)) {
         return forward(request, undefined);
     }
     const { lookup, claim } = await classify(runtime, request, ip);
@@ -251,12 +251,6 @@ function describe(err: unknown): string {
         }
     }
     return String(err);
-}
-
-function unchecked(request: Request, url: URL, ip: string | undefined, settings: Settings): boolean {
-    return request.method === 'OPTIONS'
-        || settings.allowPaths.some((prefix) => url.pathname.startsWith(prefix))
-        || (ip !== undefined && inRanges(ip, settings.allowIps));
 }
 
 function record(lookup: Lookup, verdict: Verdict, challenge?: 'passed'): ForwardedRecord {

@@ -94,6 +94,8 @@ if ($lookup && $lookup['matched']) {
 
 The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. `OPTIONS` requests are passed on without a lookup. Images, scripts and stylesheets are checked like any page, since many apps answer a path such as `/login/x.css` with the page itself, and they use the answer the page's own lookup got. To leave a folder of them unchecked, name it in `ALLOW_PATHS`.
 
+A path under `ALLOW_PATHS` is still checked when a server could read it as another one, as `/webhooks/..%2Fadmin` can be read as `/admin`.
+
 Every request on the route counts against your Workers plan. To keep a path off the Worker altogether, such as `example.com/assets/*`, add a route for it with no Worker: the most specific route wins.
 
 If the API doesn't answer within `TIMEOUT_MS`, or answers with an error, the visitor is let through and the header says why, unless `FAIL_CLOSED` is `true`. Once your organization's quota is used, the API refuses each lookup until the quota resets, and the Worker treats each refusal as failed too: the header's `error` is `quota_exceeded`, the Worker logs it at error level once a minute, and the page at its `workers.dev` address says so. A setting that's wrong stops the Worker checking anyone until it's fixed, and the page at its `workers.dev` address names the setting. Each refusal, challenge and logged match is a line in the Worker's logs, under **Workers & Pages** > **vpndetection** > **Logs**.

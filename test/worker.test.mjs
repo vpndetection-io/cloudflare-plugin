@@ -2,6 +2,7 @@
 // API, Turnstile and the site behind the Worker.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -118,7 +119,7 @@ async function outbound(request) {
         const good = form.get('response') === 'good' && form.get('secret') === 'turnstile-secret';
         return Response.json({ success: good });
     }
-    if (url.origin === SITE) {
+    if (url.host === new URL(SITE).host) {
         stub.origin.push({ path: url.pathname, headers: Object.fromEntries(request.headers) });
         return new Response(`origin ${url.pathname}`, { headers: { 'content-type': 'text/plain' } });
     }
@@ -453,6 +454,42 @@ describe('what is never checked', () => {
             assert.equal(response.status, 403, path);
             assert.equal(origin, undefined, path);
         }
+    });
+
+    test('a path that a server could read as another one is no match for ALLOW_PATHS', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/webhooks/' });
+        for (const path of [
+            '/webhooks/..%2Fadmin', '/webhooks/..%2fadmin', '/webhooks/..;/admin', '/webhooks/..%5Cadmin',
+            '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin',
+        ]) {
+            const { response, origin } = await visit(mf, VPN, path);
+            assert.equal(response.status, 403, path);
+            assert.equal(origin, undefined, path);
+        }
+        assert.equal((await visit(mf, VPN, '/webhooks/v1.2/a..b')).response.status, 200, 'dots inside a name are fine');
+    });
+
+    test('ALLOW_PATHS judges the path as it was sent, which is how the site gets it', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/webhooks/' }, { unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }] });
+        const { hostname, port } = await mf.unsafeGetDirectURL();
+        // A client library would resolve the path before sending it.
+        const sent = (path) => new Promise((resolve, reject) => {
+            const lines = [`GET ${path} HTTP/1.1`, 'Host: example.com', `CF-Connecting-IP: ${VPN}`, 'Connection: close'];
+            const socket = connect(Number(port), hostname, () => socket.write(`${lines.join('\r\n')}\r\n\r\n`));
+            let answer = '';
+            socket.on('data', (data) => {
+                answer += data;
+            });
+            socket.on('close', () => resolve(Number(answer.split(' ')[1])));
+            socket.on('error', reject);
+        });
+        for (const path of ['/webhooks//../admin', '/webhooks//%2e%2e/admin', '/webhooks/../admin']) {
+            assert.equal(await sent(path), 403, path);
+        }
+        assert.equal(stub.lookups, 1);
+        assert.equal(await sent('/webhooks/stripe?next=/../x'), 200);
     });
 });
 

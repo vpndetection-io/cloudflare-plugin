@@ -123,8 +123,25 @@ export function parseEnv(env: Env): Parsed {
     };
 }
 
+// What a server can read as a step up or a separator: `/webhooks/..%2Fadmin` is `/admin` to many, and `/webhooks/..;/admin`
+// to Java's, which read a part up to its first semicolon.
+const EVASIVE = /(?:^|[/\\])\.\.?(?:[/\\;]|$)|\\|%2f|%3b|%5c|%2e/i;
+
+/** Whether `ALLOW_IPS` or `ALLOW_PATHS` keeps a request to `url`, as it was sent, from being looked up. */
+export function isAllowed(settings: Settings, ip: string | undefined, url: string): boolean {
+    const path = new URL(url).pathname;
+    return (settings.allowPaths.some((prefix) => path.startsWith(prefix)) && !EVASIVE.test(sentPath(url)))
+        || (ip !== undefined && inRanges(ip, settings.allowIps));
+}
+
+// The path your site gets, unparsed: `/webhooks//../admin` parses to `/webhooks/admin`, and a server that merges slashes
+// first reads `/admin`.
+function sentPath(url: string): string {
+    return url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
+}
+
 /** Whether an address is one of the ranges, or addresses, given. */
-export function inRanges(ip: string, ranges: (Address4 | Address6)[]): boolean {
+function inRanges(ip: string, ranges: (Address4 | Address6)[]): boolean {
     if (ranges.length === 0) {
         return false;
     }
