@@ -41,7 +41,7 @@ export async function verify(
     } catch {
         return { passed: false, back: '/' };
     }
-    const back = backTo(form.get('return'));
+    const back = backTo(form.get('return'), new URL(request.url));
     const token = form.get('cf-turnstile-response');
     if (typeof token !== 'string' || token === '') {
         return { passed: false, back: back };
@@ -75,12 +75,18 @@ export async function verify(
     return { passed: true, response: response };
 }
 
-// Only a path on this site, so the form cannot be used to send a visitor elsewhere.
-function backTo(value: ReturnType<FormData['get']>): string {
-    if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
+// Only a page on this site, so the form cannot be used to send a visitor elsewhere. It is read as the browser will
+// read the Location: that drops a tab and takes a backslash for a slash, so `/<tab>/host` is another site.
+function backTo(value: ReturnType<FormData['get']>, here: URL): string {
+    if (typeof value !== 'string' || !value.startsWith('/') || !URL.canParse(value, here)) {
         return '/';
     }
-    return value;
+    const url = new URL(value, here);
+    // `/.//host` is on this site, but its path alone, sent back, is not.
+    if (url.origin !== here.origin || url.pathname.startsWith('//')) {
+        return '/';
+    }
+    return `${url.pathname}${url.search}`;
 }
 
 function passText(expires: number, ip: string, host: string): Uint8Array {

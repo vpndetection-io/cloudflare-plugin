@@ -128,8 +128,10 @@ async function worker(vars = {}, options = {}) {
         scriptPath: new URL('../dist/index.js', import.meta.url).pathname,
         compatibilityDate: compatibilityDate,
         // A setting given as undefined is left out, as the Deploy button leaves every one but the key.
+        // The lookup gets the longest wait allowed: on a busy machine a Worker's first one can take seconds, and past
+        // the 2.5 s default the visitor is let through, which fails a test about something else.
         bindings: Object.fromEntries(Object.entries({
-            VPNDETECTION_API_KEY: KEY, BLOCK: 'vpn,tor', ACTION: 'block', ...vars,
+            VPNDETECTION_API_KEY: KEY, BLOCK: 'vpn,tor', ACTION: 'block', TIMEOUT_MS: '30000', ...vars,
         }).filter(([, value]) => value !== undefined)),
         outboundService: outbound,
         ...options,
@@ -568,8 +570,11 @@ describe('challenge', () => {
         const failed = await solve(mf, VPN, 'bad');
         assert.equal(failed.status, 403);
         assert.match(await failed.text(), /didn't pass/);
-        const offsite = await solve(mf, VPN, 'good', '//evil.example/');
-        assert.equal(offsite.headers.get('location'), '/');
+        // A browser drops the tab and reads the backslash as a slash, and the dot goes when the path is resolved.
+        for (const back of ['//evil.example/', '/\\evil.example/', '/\t/evil.example/', '/.//evil.example/']) {
+            const offsite = await solve(mf, VPN, 'good', back);
+            assert.equal(offsite.headers.get('location'), '/', JSON.stringify(back));
+        }
     });
 
     test('a forged pass is refused', async () => {
