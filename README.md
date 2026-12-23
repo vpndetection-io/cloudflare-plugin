@@ -31,7 +31,7 @@ Every setting has a default, so the deploy asks only for your API key. To change
 | `ACTION` | `block` | `block` refuses a visitor who matches, `challenge` asks them for a Turnstile check, and `log` lets them through marked |
 | `PROXY_MIN_HITS` | `1` | How many times an address must have been seen in a residential, mobile or datacenter proxy pool before those signals count |
 | `ALLOW_IPS` | | Addresses and ranges never checked, such as `203.0.113.7, 2001:db8::/32` |
-| `ALLOW_PATHS` | | Path prefixes never checked, such as `/webhooks/, /robots.txt` |
+| `ALLOW_PATHS` | | Path prefixes never checked, such as `/webhooks/, /assets/, /robots.txt` |
 | `BLOCK_MESSAGE` | | The sentence a refused visitor reads, in place of one naming what was found |
 | `TURNSTILE_SITE_KEY` | | Your Turnstile widget's site key, for `challenge` |
 | `FAIL_CLOSED` | `false` | `true` refuses visitors while a lookup fails, as when the API can't be reached or your organization's lookups with every field are used |
@@ -92,7 +92,9 @@ if ($lookup && $lookup['matched']) {
 
 ## Costs and failures
 
-The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. Requests for static files (`.css`, `.js`, images and fonts) and `OPTIONS` requests are passed on without a lookup. Every request on the route still counts against your Workers plan. To keep a path off the Worker altogether, such as `example.com/assets/*`, add a route for it with no Worker: the most specific route wins.
+The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. `OPTIONS` requests are passed on without a lookup. Images, scripts and stylesheets are checked like any page, since many apps answer a path such as `/login/x.css` with the page itself, and they use the answer the page's own lookup got. To leave a folder of them unchecked, name it in `ALLOW_PATHS`.
+
+Every request on the route counts against your Workers plan. To keep a path off the Worker altogether, such as `example.com/assets/*`, add a route for it with no Worker: the most specific route wins.
 
 If the API doesn't answer within `TIMEOUT_MS`, or answers with an error, the visitor is let through and the header says why, unless `FAIL_CLOSED` is `true`. Once your organization's quota is used, the API refuses each lookup until the quota resets, and the Worker treats each refusal as failed too: the header's `error` is `quota_exceeded`, the Worker logs it at error level once a minute, and the page at its `workers.dev` address says so. A setting that's wrong stops the Worker checking anyone until it's fixed, and the page at its `workers.dev` address names the setting. Each refusal, challenge and logged match is a line in the Worker's logs, under **Workers & Pages** > **vpndetection** > **Logs**.
 

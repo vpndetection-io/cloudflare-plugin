@@ -13,9 +13,6 @@ import { judge, type Claim, type Verdict } from './rules.js';
 /** The request header each answer reaches your site on. */
 const RECORD_HEADER = 'X-VPNDetection';
 
-// What a page loads by the dozen. A visitor refused the page gets nothing from these alone.
-const STATIC = /\.(?:css|js|mjs|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3)$/i;
-
 const USER_AGENT = `vpndetection-cloudflare/${pkg.version}`;
 
 const DEFAULT_BASE_URL = 'https://api.vpndetection.io';
@@ -258,7 +255,6 @@ function describe(err: unknown): string {
 
 function unchecked(request: Request, url: URL, ip: string | undefined, settings: Settings): boolean {
     return request.method === 'OPTIONS'
-        || STATIC.test(url.pathname)
         || settings.allowPaths.some((prefix) => url.pathname.startsWith(prefix))
         || (ip !== undefined && inRanges(ip, settings.allowIps));
 }

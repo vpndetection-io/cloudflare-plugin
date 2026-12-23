@@ -436,13 +436,23 @@ describe('what is never checked', () => {
         assert.equal(stub.lookups, 0);
     });
 
-    test('ALLOW_PATHS, static files and preflights cost no lookup', async () => {
+    test('ALLOW_PATHS and preflights cost no lookup', async () => {
         stub = freshStub();
-        const mf = await worker({ ALLOW_PATHS: '/webhooks/' });
+        const mf = await worker({ ALLOW_PATHS: '/webhooks/, /assets/' });
         assert.equal((await visit(mf, VPN, '/webhooks/stripe', { method: 'POST', body: '{}' })).response.status, 200);
         assert.equal((await visit(mf, VPN, '/assets/site.css')).response.status, 200);
         assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS' })).response.status, 200);
         assert.equal(stub.lookups, 0);
+    });
+
+    test('a path that ends like a static file is checked, since a site can answer it with a page', async () => {
+        stub = freshStub();
+        const mf = await worker();
+        for (const path of ['/site.css', '/index.php/x.css', '/login;x.css', '/account/x.js']) {
+            const { response, origin } = await visit(mf, VPN, path);
+            assert.equal(response.status, 403, path);
+            assert.equal(origin, undefined, path);
+        }
     });
 });
 
