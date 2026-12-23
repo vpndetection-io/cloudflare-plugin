@@ -3,108 +3,135 @@
 [![release](https://img.shields.io/github/v/release/vpndetection-io/cloudflare-plugin)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/vpndetection-io/cloudflare-plugin)](LICENSE)
 
-The official [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) Worker for Cloudflare blocks VPNs, proxies and Tor at Cloudflare's edge, on any plan, before a request reaches your site.
+Stop VPN, proxy and Tor visitors at Cloudflare's edge, on any plan: a Worker that refuses, challenges or marks them before your site sees them. It asks the [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) API about each new visitor and works in front of any site whose traffic Cloudflare proxies, whatever the site runs on.
 
-Cloudflare's own lists of VPN and anonymizer addresses come with its Enterprise plan alone. This Worker checks each visitor's address with the VPNDetection API on the Free, Pro and Business plans too, and blocks the request, asks for a Turnstile check, or passes it on marked. It works in front of any site behind Cloudflare, whatever runs it.
-
-![The Worker deployed with the Deploy to Cloudflare button and routed in front of example.com, then a visitor on a VPN refused and let in once it's off](https://raw.githubusercontent.com/vpndetection-io/cloudflare-plugin/main/assets/demo.gif)
+![A visitor on a VPN is refused at example.com by the Worker, then gets in once the VPN is off](https://raw.githubusercontent.com/vpndetection-io/cloudflare-plugin/main/assets/demo.gif)
 
 ## Getting Started
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/vpndetection-io/cloudflare-plugin)
 
-1. Create an API key in the [VPNDetection console](https://app.vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin). An account is free, and so is the plan it starts on.
-2. Click **Deploy to Cloudflare** above. Cloudflare copies this repository into your GitHub or GitLab account, asks for your API key, and deploys the Worker.
-3. Open the Worker's `workers.dev` address, which the deploy shows. The page there says whether your key works and what the Worker makes of your own connection.
-4. Put the Worker in front of your site. In the Cloudflare dashboard, open **Workers & Pages**, select **vpndetection**, then **Settings** > **Domains & Routes** > **Add** > **Route**. Pick your zone, enter `example.com/*` with your own domain, and select **Add route**; a site on subdomains too takes a second route, `*.example.com/*`. The Worker sees only traffic whose DNS record is proxied through Cloudflare, the orange cloud.
-5. Set each route to **Fail open**, so your site still loads as if the Worker weren't there if your account ever runs past the Workers free plan's 100,000 requests a day.
+1. [Sign up](https://app.vpndetection.io/auth/signup?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) and copy your key from the console. It's free, without a card, and enough to recognize VPNs, Tor and privacy relays.
+2. Click the button above. You end up with a copy of this repository on your own GitHub or GitLab account and a Worker named `vpndetection`, and on the way Cloudflare asks for the key.
+3. Open the `workers.dev` address that the deploy shows. The page there tells you whether the key works and what would happen to you.
+4. Give the Worker a route, since it does nothing without one. That's in the Cloudflare dashboard, under **Workers & Pages** > **vpndetection** > **Settings** > **Domains & Routes** > **Add** > **Route**, where you choose your zone and type `example.com/*` with your own domain. Subdomains need a second one, `*.example.com/*`. Only a DNS record with the orange cloud sends its traffic through a Worker.
+5. Set each route to **Fail open**. The Workers free plan has a [daily limit on requests](https://developers.cloudflare.com/workers/platform/limits/), and past it Cloudflare shows visitors an error page in place of your site unless the route says otherwise.
 
-From then on every visitor to that route is checked. Out of the box the Worker refuses VPNs and Tor and lets everyone else through.
+The Worker now refuses VPNs and Tor with a `403` and lets everybody else by. A browser gets a short page that names the reason, anything else gets JSON, and each refusal leaves a line in the Worker's **Logs**:
+
+```json
+{"vpndetection":"block","ip":"149.102.224.43","signals":["vpn"],"path":"/"}
+```
+
+## Ask visitors instead of refusing them
+
+Plenty of people read a site through a VPN and mean nothing by it. With `ACTION` on `challenge` they see a Turnstile check, and once they pass it that browser gets in from the same address for 24 hours, while a script stays outside.
+
+1. Make a Turnstile widget for your site's hostname, under **Turnstile** > **Add widget**. The **Managed** mode is the one to use here.
+2. Under [Settings](#settings), put the widget's site key in `TURNSTILE_SITE_KEY` and its secret key in the secret `TURNSTILE_SECRET_KEY`.
+3. Set `ACTION` to `challenge` last. While either key is missing, the Worker checks nobody.
+
+Only a page load can show the check. An API call or a form sent before it gets a `403`, so a phone app that shares the domain needs its paths in `ALLOW_PATHS`. The pass also ends at the hostname. If your pages load images from `static.example.com` and that is on a route too, give it a route of its own with no Worker.
+
+## Let your site decide
+
+Each checked request reaches your site with an `X-VPNDetection` header, in JSON. Shortened, it looks like this:
+
+```json
+{"ip":"149.102.224.43","matched":true,"signals":["vpn"],"result":{"is_vpn":true,"is_relay":false,"location":{"country":"US"}}}
+```
+
+`matched` says whether the visitor fits `BLOCK`, and `signals` on what. `result` is the [API's answer](https://docs.vpndetection.io/api?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin). Beside them there can be `challenge` (`passed`), `exempt` (`verified-bot`, a crawler that was let through) and `error`, the reason a lookup failed. So a shop can run with `ACTION` on `log`, bother nobody who is browsing, and look twice at an order:
+
+```python
+import json
+from flask import Flask, request
+
+app = Flask(__name__)
+
+def order_decision():
+    visitor = json.loads(request.headers.get("X-VPNDetection", "{}")).get("result")
+    if not visitor or visitor.get("is_relay"):
+        return "allow"
+    if visitor.get("is_tor") or visitor.get("is_vpn"):
+        return "hold"  # a person looks before it ships
+    return "allow"
+
+@app.post("/orders")
+def place_order():
+    return {"status": order_decision()}
+```
+
+The Worker deletes any copy of the header that a visitor sends, on an allowed path as well. A request that never passes the Worker keeps its copy, so let your server take connections from Cloudflare alone. Past the daily limit a **Fail open** route skips the Worker too, and then anybody can write that header. So use it to look twice at somebody, never as the reason to let them in.
+
+## Choose what it acts on
+
+`BLOCK` takes any of these, separated by commas:
+
+| Signal | Who comes from there | Your key |
+| --- | --- | --- |
+| `vpn` | people on a VPN service, and on VPN servers somebody runs for themselves | any |
+| `tor` | people on Tor | any |
+| `relay` | iPhone users with iCloud Private Relay, offices behind a company gateway | any |
+| `hosting` | servers: scripts and bots, but also webhooks and uptime monitors | a paid plan |
+| `pubproxy` | whoever uses an open proxy | a paid plan |
+| `resproxy` | whoever rents a home connection as a proxy, and the home's own people | a paid plan |
+| `mobproxy` | the same with a phone's connection, whose address many phones share | a paid plan |
+| `dcproxy` | proxies that run in a datacenter | a paid plan |
+| `ispproxy` | proxies that run in a datacenter on an internet provider's addresses, so they look like homes | a paid plan |
+| `smtp` | addresses with a mail server on them, which homes and phones hardly ever have | a paid plan |
+| `spoofed` | a client that claims to be Googlebot, or another crawler, from an address that crawler doesn't use | a paid plan |
+
+[Pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) says which paid plan answers what. A signal your key doesn't answer never matches, and the Worker's log says so. Before you add one to `vpn` and `tor`, look at whom else it catches:
+
+- **The proxy signals catch people on phones and iPhones too.** One phone in a proxy network marks an address that thousands share, and some of [iCloud Private Relay's addresses](https://docs.vpndetection.io/guides/relays?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) are marked the same way. The Worker spares a relay from `hosting`, but not from the proxies. So use `challenge` when you name one.
+- **`hosting` can stop your payment provider.** Its webhooks come from a server, so name their folder in `ALLOW_PATHS`, such as `/webhooks/`.
+- **`hosting` can stop Googlebot.** A crawler whose owner vouches for its address passes whatever it matched, AI crawlers included, but only if your key's answer has the `bot` object. If yours has `is_hosting` and no `bot`, [nobody looked](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#a-missing-field-is-not-false), so leave `hosting` out.
+
+For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged.
 
 ## Settings
 
-Every setting has a default, so the deploy asks only for your API key. To change one, add it as a variable of type **Text** under **Workers & Pages** > **vpndetection** > **Settings** > **Variables and Secrets**. `wrangler.jsonc` sets `keep_vars`, so later deploys from your copy keep it. You can also set it under `vars` in `wrangler.jsonc` in your copy of the repository and push, since Cloudflare deploys every push. For routes: while `wrangler.jsonc` names no `routes`, a deploy leaves the ones you added in the dashboard as they are, and once it names some, each deploy sets exactly those.
+Nothing here has to be set. Add what you want to change under **Workers & Pages** > **vpndetection** > **Settings** > **Variables and Secrets**, as type **Text**, and later deploys keep it. You can also write it under `vars` in your copy's `wrangler.jsonc` and push. If you name `routes` in that file, each deploy sets exactly those, and drops any you added in the dashboard.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `BLOCK` | `vpn,tor` | What the Worker acts on, from the signals below, comma-separated |
-| `ACTION` | `block` | `block` refuses a visitor who matches, `challenge` asks them for a Turnstile check, and `log` lets them through marked |
-| `PROXY_MIN_HITS` | `1` | How many times an address must have been seen in a residential, mobile or datacenter proxy pool before those signals count |
-| `ALLOW_IPS` | | Addresses and ranges never checked, such as `203.0.113.7, 2001:db8::/32` |
-| `ALLOW_PATHS` | | Path prefixes never checked, such as `/webhooks/, /assets/, /robots.txt` |
-| `BLOCK_MESSAGE` | | The sentence a refused visitor reads, in place of one naming what was found |
-| `TURNSTILE_SITE_KEY` | | Your Turnstile widget's site key, for `challenge` |
-| `FAIL_CLOSED` | `false` | `true` refuses visitors while a lookup fails, as when the API can't be reached or your organization's lookups with every field are used |
-| `FORWARD` | `true` | Whether each answer reaches your site in the `X-VPNDetection` header |
-| `TIMEOUT_MS` | `2500` | How long a lookup may hold a request before the Worker gives up on it |
-| `CACHE_TTL` | `3600` | How long an answer is kept, in seconds |
+| `BLOCK` | `vpn,tor` | the signals to act on |
+| `ACTION` | `block` | `block` refuses, `challenge` asks for the Turnstile check, `log` lets the visitor in and records the match |
+| `ALLOW_PATHS` | | path prefixes that are never checked, such as `/webhooks/, /robots.txt` |
+| `ALLOW_IPS` | | addresses and ranges that are never checked, such as `203.0.113.7, 2001:db8::/32` |
+| `BLOCK_MESSAGE` | | your own sentence for a refused visitor |
+| `PROXY_MIN_HITS` | `1` | the sightings in a proxy pool that `resproxy`, `mobproxy` and `dcproxy` wait for. Above 1 it needs a key that answers each proxy's details, or they never match |
+| `TURNSTILE_SITE_KEY` | | the widget's site key |
+| `FORWARD` | `true` | whether your site gets the answer in a header |
+| `FAIL_CLOSED` | `false` | `true` treats everybody the Worker couldn't look up as a match, so `ACTION` decides what they get |
+| `TIMEOUT_MS` | `2500` | the longest a lookup may hold up a request |
+| `CACHE_TTL` | `3600` | how many seconds an answer is kept |
 
-Your API key is the secret `VPNDETECTION_API_KEY`. The deploy asks for it, and you can change it under **Settings** > **Variables and Secrets** in the dashboard, or with `npx wrangler secret put VPNDETECTION_API_KEY`.
-
-## Signals
-
-| Signal | Matches | Plan |
-| --- | --- | --- |
-| `vpn` | Commercial and self-hosted VPN servers | Every plan |
-| `tor` | Tor nodes | Every plan |
-| `relay` | iCloud Private Relay and company web gateways, mostly ordinary people | Every plan |
-| `hosting` | Servers at hosting and cloud providers, where bots and scripts run | A paid plan |
-| `pubproxy` | Open proxies anyone can connect through | A paid plan |
-| `resproxy` | Home connections rented out as proxies | A paid plan |
-| `mobproxy` | Phone connections rented out as proxies, whose addresses carriers share with ordinary customers | A paid plan |
-| `dcproxy` | Proxies running in datacenters | A paid plan |
-| `ispproxy` | Proxies running in datacenters on address space an internet service provider registers or announces, which look like home connections to a lookup that reads only the network | A paid plan |
-| `smtp` | Addresses that run a mail server, which home and mobile connections can't | A paid plan |
-| `spoofed` | A client whose `User-Agent` names a crawler, such as Googlebot, from an address that crawler doesn't use | A paid plan |
-
-A free key, on the [free plan](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin), answers `vpn`, `tor` and `relay` on your organization's quota, and never the signals the table lists under a paid plan. Past the quota the API refuses each lookup until the quota resets, and the Worker counts it as failed, as [Costs and failures](#costs-and-failures) says. A privacy relay is judged as a relay alone, even where it runs on a hosting network.
-
-**Search engines' crawlers are never refused.** On a paid plan, an address whose bot operator vouches for it, such as Googlebot's, passes whatever it matched.
-
-**`spoofed` catches a forged crawler**, a scraper that calls itself Googlebot to get past rules that let crawlers in. It's off unless `BLOCK` names it. While it's on, a lookup also sends the visitor's `User-Agent` when it names a crawler, never a browser's. An address is looked up with at most four crawler agents an hour, or while its answers are cached when `CACHE_TTL` is longer, and a crawler it claims past those is judged spoofed if one before it was.
-
-## Challenge instead of block
-
-A Turnstile check lets a person on a VPN in after proving they're a person, and stops scripts.
-
-1. In the Cloudflare dashboard, open **Turnstile** > **Add widget**, name it, add your site's hostname, and keep the **Managed** mode.
-2. Set `TURNSTILE_SITE_KEY` to the widget's site key and `ACTION` to `challenge`, as [Settings](#settings) says.
-3. Add the widget's secret key as the secret `TURNSTILE_SECRET_KEY`, under **Settings** > **Variables and Secrets** or with `npx wrangler secret put TURNSTILE_SECRET_KEY`.
-
-A visitor who matches then sees the check. Passing it sets a cookie that lets that visitor's address through for 24 hours. A request that isn't a page load, such as an API call, is refused with `403` until then.
-
-The pass holds on the hostname where the visitor got it. If your pages load files from another hostname that's on a route too, such as `static.example.com`, those are refused, so add a route for that hostname with no Worker.
-
-## The answer at your site
-
-With `FORWARD` on, every request the Worker checks reaches your site with the answer in the `X-VPNDetection` header, as JSON. The Worker deletes any copy of the header a visitor sends, so your site can trust it.
-
-```json
-{"ip":"185.65.134.1","matched":true,"signals":["vpn"],"result":{"ip":"185.65.134.1","is_vpn":true,"vpn":{"provider_name":"Mullvad"}}}
-```
-
-`matched` says whether the visitor matched `BLOCK`, which with `ACTION` set to `log` is all that happened. `signals` names what matched, `challenge` is `passed` once the visitor passed the Turnstile check, `exempt` is `verified-bot` for a crawler let through, `error` says why a lookup failed, and `result` is the API's answer as served. A request the Worker didn't check, such as one to an allowed path, carries no header.
-
-```php
-$lookup = json_decode($_SERVER['HTTP_X_VPNDETECTION'] ?? 'null', true);
-if ($lookup && $lookup['matched']) {
-    // flag the order for review
-}
-```
+The key is the secret `VPNDETECTION_API_KEY`. Change it in the same place, or with `npx wrangler secret put VPNDETECTION_API_KEY`.
 
 ## Costs and failures
 
-The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. `OPTIONS` requests are passed on without a lookup. Images, scripts and stylesheets are checked like any page, since many apps answer a path such as `/login/x.css` with the page itself, and they use the answer the page's own lookup got while it's kept. With `CACHE_TTL` at `0`, each file is a lookup of its own. To leave a folder of files unchecked, name it in `ALLOW_PATHS`.
+Each visitor costs you one lookup an hour, and one more in every other Cloudflare data center they reach you through. All that a page loads shares its answer, unless you set `CACHE_TTL` to `0`. Images and scripts are checked like pages, since many apps answer `/login/x.css` with the login page, and only `OPTIONS` requests go by unchecked. Every request also counts against your Workers plan. To save those, give a folder such as `example.com/assets/*` a route with no Worker, and the more specific route wins.
 
-A path under `ALLOW_PATHS` is still checked when a server could read it as another one, as `/webhooks/..%2Fadmin` can be read as `/admin`.
+`ALLOW_PATHS` looks at the path as it was sent, so `/webhooks/..%2Fadmin` is checked although it starts with an allowed prefix.
 
-Every request on the route counts against your Workers plan. To keep a path off the Worker altogether, such as `example.com/assets/*`, add a route for it with no Worker: the most specific route wins.
+When there is no answer, the visitor gets in. With `FAIL_CLOSED` they meet your `ACTION` instead, so `challenge` asks everybody for the check while an outage lasts, and `block` turns everybody away. What you see of it depends on the reason:
 
-If the API doesn't answer within `TIMEOUT_MS`, or answers with an error, the visitor is let through and the header says why, unless `FAIL_CLOSED` is `true`. Once your organization's quota is used, the API refuses each lookup until the quota resets, and the Worker treats each refusal as failed too: the header's `error` is `quota_exceeded`, the Worker logs it at error level once a minute, and the page at its `workers.dev` address says so. A setting that's wrong stops the Worker checking anyone until it's fixed, and the page at its `workers.dev` address names the setting. Each refusal, challenge and logged match is a line in the Worker's logs, under **Workers & Pages** > **vpndetection** > **Logs**.
+| What happened | Where it shows |
+| --- | --- |
+| Your organization's [quota](https://docs.vpndetection.io/api/rate-limits?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#past-your-quota) is used | an error in the log once a minute, `quota_exceeded` in the header, and the `workers.dev` page |
+| The key was refused | `unauthorized` or `forbidden` in the header, and the `workers.dev` page. The log says nothing, so open that page after you rotate a key. A key limited to certain source addresses is refused too, since a Worker has no fixed one to put on its list |
+| No answer in time | `network` in the header |
+| A setting is misspelled | the log and the `workers.dev` page name it, and nobody is checked until you correct it |
+
+## What it sends
+
+Each lookup takes your key and the visitor's address to `https://api.vpndetection.io`, and a crawler's `User-Agent` while `BLOCK` names `spoofed`. With `challenge`, Cloudflare's Turnstile gets the visitor's address and the token from the check. The rest of the request goes to your site alone.
 
 ## Updating
 
-Your copy of the repository doesn't follow this one, and shares none of its history. The first time you take a newer release, mark the release your copy was made from, then merge and push:
+The button made your copy without this repository's history. So the first update has to tell git which release you started from:
 
 ```bash
 git remote add upstream https://github.com/vpndetection-io/cloudflare-plugin.git
@@ -114,7 +141,7 @@ git merge --no-edit upstream/main
 git push
 ```
 
-After that, `git fetch upstream`, `git merge --no-edit upstream/main` and `git push` take each release. Your Worker's name and anything you changed stay as they are.
+From then on it takes `git fetch upstream`, `git merge --no-edit upstream/main` and `git push`. Your own changes stay.
 
 ## Deploying without the button
 
@@ -126,11 +153,7 @@ npx wrangler secret put VPNDETECTION_API_KEY
 npx wrangler deploy
 ```
 
-Then add the route as in steps 4 and 5, or uncomment `routes` in `wrangler.jsonc` before you deploy. `npm test` runs the Worker in Cloudflare's own runtime, and `npm run dev` serves it locally, where it shows the same page as on `workers.dev`.
-
-## What it sends
-
-The Worker calls the VPNDetection API at `https://api.vpndetection.io` with your API key and the visitor's IP address, at most once an hour per address in each Cloudflare data center. With `BLOCK` naming `spoofed`, it sends the visitor's `User-Agent` too when it names a crawler, for up to four such agents an hour per address. With `ACTION` set to `challenge`, it sends a Turnstile token and the visitor's address to Cloudflare's Turnstile service when a visitor submits the check.
+The route is still yours to add, as in steps 4 and 5 or under `routes` in `wrangler.jsonc`. `npm run dev` serves the Worker on your machine, with the same page as `workers.dev`, and `npm test` runs its tests in Cloudflare's runtime.
 
 ## Other Libraries
 
