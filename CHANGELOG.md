@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.3.8 - 2026-12-23
+
+### Fixes
+
+- Keep the redirect after a passed Turnstile check on the site ([`3d44146`](https://github.com/vpndetection-io/cloudflare-plugin/commit/3d44146906c21be629b558d79ac1bb83657c6ea0))
+- Build with vpndetection 6.2.3 and wrangler 4.174.0 ([`fd149b8`](https://github.com/vpndetection-io/cloudflare-plugin/commit/fd149b8f10f113f45012f8b16cbed102c7342a90))
+
 ## 1.3.7 - 2026-12-22
 
 ### Fixes
