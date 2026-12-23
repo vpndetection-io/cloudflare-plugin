@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.4.0 - 2026-12-23
+
+### Breaking changes
+
+- Check a request whatever its path ends in ([`3d4b447`](https://github.com/vpndetection-io/cloudflare-plugin/commit/3d4b447514b08d184c9985754fa3bf05d9d08d70))
+  - Images, scripts, stylesheets and fonts were passed on unchecked, so a refused visitor could get a page by adding an ending to its path, as in `/login;x.css`. To leave a folder of files unchecked, name it in `ALLOW_PATHS`.
+  - With `ACTION` set to `challenge`, files your pages load from another hostname on a route are refused, since the pass holds on one hostname. Add a route for that hostname with no Worker.
+
+### Fixes
+
+- Hold `ALLOW_PATHS` to the path your site reads, so `/webhooks/..%2Fadmin` is checked ([`c414918`](https://github.com/vpndetection-io/cloudflare-plugin/commit/c41491850f222e9705d780c06296bd6903efce9c))
+- Keep IPv6 answers in the data center cache, and look up when it fails ([`7aed20c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/7aed20c608e7fa7f230ac82e9e0d722aafac3a8d))
+
 ## 1.3.8 - 2026-12-23
 
 ### Fixes
