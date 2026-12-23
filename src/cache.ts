@@ -24,9 +24,13 @@ export function edgeCachedFetch(apiKey: string, ttlS: number, warn: (message: st
         keyTag ??= await digest(`${url.origin} ${apiKey}`);
         url.searchParams.set('k', keyTag);
         const cacheKey = new Request(url.toString());
-        const hit = await cached(cacheKey, warn);
-        if (hit !== undefined) {
-            return hit;
+        try {
+            const hit = await caches.default.match(cacheKey);
+            if (hit !== undefined) {
+                return hit;
+            }
+        } catch (err) {
+            warn(`could not read the data center's cache: ${String(err)}`);
         }
         const response = await fetch(request);
         if (response.status !== 200) {
@@ -42,16 +46,6 @@ export function edgeCachedFetch(apiKey: string, ttlS: number, warn: (message: st
         }
         return new Response(body, { status: 200, headers: response.headers });
     };
-}
-
-/** What the data center's cache holds under a key. A cache that fails holds nothing. */
-export async function cached(key: Request, warn: (message: string) => void): Promise<Response | undefined> {
-    try {
-        return await caches.default.match(key);
-    } catch (err) {
-        warn(`could not read the data center's cache: ${String(err)}`);
-        return undefined;
-    }
 }
 
 async function keep(key: Request, response: Response, warn: (message: string) => void): Promise<void> {

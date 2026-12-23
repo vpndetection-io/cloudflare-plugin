@@ -461,13 +461,20 @@ describe('what is never checked', () => {
         const mf = await worker({ ALLOW_PATHS: '/webhooks/' });
         for (const path of [
             '/webhooks/..%2Fadmin', '/webhooks/..%2fadmin', '/webhooks/..;/admin', '/webhooks/..%5Cadmin',
-            '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin',
+            '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin', '/webhooks/..%252Fadmin',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
             assert.equal(origin, undefined, path);
         }
         assert.equal((await visit(mf, VPN, '/webhooks/v1.2/a..b')).response.status, 200, 'dots inside a name are fine');
+    });
+
+    test('an ALLOW_PATHS entry with an escape of its own still matches', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/projects/group%2Fproject/' });
+        assert.equal((await visit(mf, VPN, '/projects/group%2Fproject/trigger')).response.status, 200);
+        assert.equal((await visit(mf, VPN, '/projects/group%2Fproject/..%2Fadmin')).response.status, 403);
     });
 
     test('ALLOW_PATHS judges the path as it was sent, which is how the site gets it', async () => {
@@ -615,6 +622,35 @@ describe('caching', () => {
         const clean = await visit(mf, '81.2.69.143');
         assert.equal(clean.response.status, 200);
         assert.equal(forwarded(clean.origin).error, undefined);
+    });
+
+    test('a crawler record is never written over one the cache failed to read', async () => {
+        // The second visit's second read of the record fails, the one before it is written.
+        const failing = `const kept = new Map(); let reads = 0;
+        Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => {
+                if (key.url.includes('/__agents/') && ++reads === 4) { throw new Error('cache down'); }
+                return kept.has(key.url) ? new Response(kept.get(key.url)) : undefined;
+            },
+            put: async (key, response) => {
+                kept.set(key.url, await response.text());
+                if (key.url.includes('/__agents/')) { console.log('record ' + kept.get(key.url)); }
+            },
+        } } });`;
+        stub = freshStub();
+        const records = [];
+        const mf = await worker({ BLOCK: 'vpn,spoofed' }, {
+            prelude: failing,
+            handleStructuredLogs: ({ message }) => {
+                if (message.startsWith('record ')) {
+                    records.push(JSON.parse(message.slice('record '.length)));
+                }
+            },
+        });
+        for (let i = 0; i < 3; i++) {
+            await visit(mf, CLEAN, '/', { headers: { 'User-Agent': `${GOOGLEBOT} ${i}` } });
+        }
+        assert.deepEqual(records.map((record) => record.agents.length), [1, 2]);
     });
 
     test('each API request names the Worker and its version', async () => {

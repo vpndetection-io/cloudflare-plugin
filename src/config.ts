@@ -123,21 +123,19 @@ export function parseEnv(env: Env): Parsed {
     };
 }
 
-// What a server can read as a step up or a separator: `/webhooks/..%2Fadmin` is `/admin` to many, and `/webhooks/..;/admin`
-// to Java's, which read a part up to its first semicolon.
-const EVASIVE = /(?:^|[/\\])\.\.?(?:[/\\;]|$)|\\|%2f|%3b|%5c|%2e/i;
+// What a server can read as a step up or a separator: `/webhooks/..%2Fadmin` is `/admin` to many, `/webhooks/..;/admin` to
+// Java's, which read a part up to its first semicolon, and `/webhooks/..%252Fadmin` where two of them decode in turn.
+const EVASIVE = /(?:^|[/\\])\.\.?(?:[/\\;]|$)|\\|%2f|%3b|%5c|%2e|%25/i;
 
-/** Whether `ALLOW_IPS` or `ALLOW_PATHS` keeps a request to `url`, as it was sent, from being looked up. */
+/**
+ * Whether `ALLOW_IPS` or `ALLOW_PATHS` keeps a request to `url` from being looked up. A path is judged as it was sent,
+ * which is how your site gets it: `/webhooks//../admin` parses to `/webhooks/admin`, and a server that merges slashes
+ * first reads `/admin`. What an allowed path itself holds is the owner's word, so only what follows it is judged.
+ */
 export function isAllowed(settings: Settings, ip: string | undefined, url: string): boolean {
-    const path = new URL(url).pathname;
-    return (settings.allowPaths.some((prefix) => path.startsWith(prefix)) && !EVASIVE.test(sentPath(url)))
+    const path = url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
+    return settings.allowPaths.some((prefix) => path.startsWith(prefix) && !EVASIVE.test(path.slice(prefix.length)))
         || (ip !== undefined && inRanges(ip, settings.allowIps));
-}
-
-// The path your site gets, unparsed: `/webhooks//../admin` parses to `/webhooks/admin`, and a server that merges slashes
-// first reads `/admin`.
-function sentPath(url: string): string {
-    return url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
 }
 
 /** Whether an address is one of the ranges, or addresses, given. */

@@ -73,6 +73,8 @@ A Turnstile check lets a person on a VPN in after proving they're a person, and 
 
 A visitor who matches then sees the check. Passing it sets a cookie that lets that visitor's address through for 24 hours. A request that isn't a page load, such as an API call, is refused with `403` until then.
 
+The pass holds on the hostname where the visitor got it. If your pages load files from another hostname that's on a route too, such as `static.example.com`, those are refused, so add a route for that hostname with no Worker.
+
 ## The answer at your site
 
 With `FORWARD` on, every request the Worker checks reaches your site with the answer in the `X-VPNDetection` header, as JSON. The Worker deletes any copy of the header a visitor sends, so your site can trust it.
@@ -92,7 +94,7 @@ if ($lookup && $lookup['matched']) {
 
 ## Costs and failures
 
-The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. `OPTIONS` requests are passed on without a lookup. Images, scripts and stylesheets are checked like any page, since many apps answer a path such as `/login/x.css` with the page itself, and they use the answer the page's own lookup got. To leave a folder of them unchecked, name it in `ALLOW_PATHS`.
+The Worker looks each address up at most once an hour in each Cloudflare data center, and every copy of the Worker there shares the answer. `OPTIONS` requests are passed on without a lookup. Images, scripts and stylesheets are checked like any page, since many apps answer a path such as `/login/x.css` with the page itself, and they use the answer the page's own lookup got while it's kept. With `CACHE_TTL` at `0`, each file is a lookup of its own. To leave a folder of files unchecked, name it in `ALLOW_PATHS`.
 
 A path under `ALLOW_PATHS` is still checked when a server could read it as another one, as `/webhooks/..%2Fadmin` can be read as `/admin`.
 

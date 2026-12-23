@@ -1,6 +1,6 @@
 import { MAX_AGENTS_PER_ADDRESS, namesCrawler } from 'vpndetection/middleware';
 
-import { cached, digest } from './cache.js';
+import { digest } from './cache.js';
 import type { Claim } from './rules.js';
 
 /**
@@ -30,6 +30,8 @@ interface Seen {
     spoofed: boolean;
 }
 
+const NOTHING: Seen = { agents: [], spoofed: false };
+
 /**
  * Only a crawler's agent rides a lookup, and one address is looked up with at most
  * {@link MAX_AGENTS_PER_ADDRESS} of them for `ttlS` seconds, an hour at least. Past that, a claim is judged
@@ -53,7 +55,7 @@ export function crawlerClaims(
                 return { agent: userAgent, claim: { sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
-            const seen = await read(await keyOf(ip), warn);
+            const seen = await read(await keyOf(ip), warn) ?? NOTHING;
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return { agent: userAgent, tag: tag, claim: { sent: true, spoofedBefore: seen.spoofed } };
             }
@@ -65,6 +67,9 @@ export function crawlerClaims(
             }
             const key = await keyOf(ip);
             const seen = await read(key, warn);
+            if (seen === undefined) {
+                return;
+            }
             const known = seen.agents.includes(planned.tag);
             const spoofed = seen.spoofed || verdict === 'spoofed';
             if (known && spoofed === seen.spoofed) {
@@ -79,10 +84,17 @@ export function crawlerClaims(
     };
 }
 
-async function read(key: Request, warn: (message: string) => void): Promise<Seen> {
-    const hit = await cached(key, warn);
+// Undefined when the cache failed, which says nothing of the address: a record is never written over one unread.
+async function read(key: Request, warn: (message: string) => void): Promise<Seen | undefined> {
+    let hit: Response | undefined;
+    try {
+        hit = await caches.default.match(key);
+    } catch (err) {
+        warn(`could not read the data center's cache: ${String(err)}`);
+        return undefined;
+    }
     if (hit === undefined) {
-        return { agents: [], spoofed: false };
+        return NOTHING;
     }
     try {
         const seen = await hit.json<Partial<Seen>>();
@@ -91,6 +103,6 @@ async function read(key: Request, warn: (message: string) => void): Promise<Seen
             spoofed: seen.spoofed === true,
         };
     } catch {
-        return { agents: [], spoofed: false };
+        return NOTHING;
     }
 }
