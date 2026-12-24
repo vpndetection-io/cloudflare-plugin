@@ -2,6 +2,26 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.0 - 2026-12-24
+
+### Features
+
+- Let the crawlers of Google, Bing, Apple and DuckDuckGo by on every plan, from the addresses they publish: `hosting` refused Googlebot on a plan whose answers vouch for no bot ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+
+### Fixes
+
+- Judge a privacy relay by `relay` alone: people on iCloud Private Relay were refused as a proxy ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Send a request your site fails on to it once, not twice ([`8408eea`](https://github.com/vpndetection-io/cloudflare-plugin/commit/8408eeab420a6e36e37b3194020db86d5ea5f042))
+- Check an IPv6 visitor by their own address where the zone's Pseudo IPv4 setting overwrites it, which let them all by ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Check an `OPTIONS` request, which a site can answer with its page. Only a CORS preflight passes, and only with `ACTION` set to `challenge` ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52)), ([`8408eea`](https://github.com/vpndetection-io/cloudflare-plugin/commit/8408eeab420a6e36e37b3194020db86d5ea5f042))
+- Drop a visitor's own `X_VPNDetection` header too, which PHP and other CGI-style servers read as `X-VPNDetection` ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- While the API is down, wait on one lookup for an address every ten seconds, not on one for each file of a page ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Let an escape in an allowed path by when it leads nowhere else, as in `/webhooks/group%2Fproject` ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Keep only a lookup's answer in the cache: an error page sent as JSON left its address unchecked for an hour ([`8408eea`](https://github.com/vpndetection-io/cloudflare-plugin/commit/8408eeab420a6e36e37b3194020db86d5ea5f042))
+- Name an API key with a stray character on the setup page, where it stopped every check without a word ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Log a refused key and a failed lookup, once a minute each, and say whether the visitor was let through or refused ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+- Build with `vpndetection` 6.3.0 and wrangler 4.175.0 ([`4bbd5ca`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4bbd5cae637b8caa92a5a7ac91ea044e1efd8e52))
+
 ## 1.4.0 - 2026-12-23
 
 ### Breaking changes
