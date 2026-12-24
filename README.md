@@ -74,19 +74,19 @@ The Worker deletes any copy of the header that a visitor sends, on an allowed pa
 | `tor` | people on Tor | any |
 | `relay` | iPhone users with iCloud Private Relay, offices behind a company gateway | any |
 | `hosting` | servers: scripts and bots, but also webhooks and uptime monitors | a paid plan |
-| `pubproxy` | whoever uses an open proxy | a paid plan |
-| `resproxy` | whoever rents a home connection as a proxy, and the home's own people | a paid plan |
-| `mobproxy` | the same with a phone's connection, whose address many phones share | a paid plan |
-| `dcproxy` | proxies that run in a datacenter | a paid plan |
-| `ispproxy` | proxies that run in a datacenter on an internet provider's addresses, so they look like homes | a paid plan |
-| `smtp` | addresses with a mail server on them, which homes and phones hardly ever have | a paid plan |
-| `spoofed` | a client that claims to be Googlebot, or another crawler, from an address that crawler doesn't use | a paid plan |
+| `pubproxy` | whoever uses an open proxy | a paid plan that includes it |
+| `resproxy` | whoever rents a home connection as a proxy, and the home's own people | a paid plan that includes it |
+| `mobproxy` | the same with a phone's connection, whose address many phones share | a paid plan that includes it |
+| `dcproxy` | proxies that run in a datacenter | a paid plan that includes it |
+| `ispproxy` | proxies that run in a datacenter on an internet provider's addresses, so they look like homes | a paid plan that includes it |
+| `smtp` | addresses with a mail server on them, which homes and phones hardly ever have | a paid plan that includes it |
+| `spoofed` | a client that claims to be Googlebot, or another crawler, from an address that crawler doesn't use | a paid plan that includes it |
 
 [Pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) says which paid plan answers what. A signal your key doesn't answer never matches, and the Worker's log says so. Before you add one to `vpn` and `tor`, look at whom else it catches:
 
-- **The proxy signals catch people on phones and iPhones too.** One phone in a proxy network marks an address that thousands share, and some of [iCloud Private Relay's addresses](https://docs.vpndetection.io/guides/relays?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) are marked the same way. The Worker spares a relay from `hosting`, but not from the proxies. So use `challenge` when you name one.
+- **The proxy signals catch people on phones too.** One phone in a proxy network marks an address that thousands share, so use `challenge` when you name one. iPhone users on [iCloud Private Relay](https://docs.vpndetection.io/guides/relays?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin) aren't caught by a proxy signal or by `hosting`. For them only `relay` counts.
 - **`hosting` can stop your payment provider.** Its webhooks come from a server, so name their folder in `ALLOW_PATHS`, such as `/webhooks/`.
-- **`hosting` can stop Googlebot.** A crawler whose owner vouches for its address passes whatever it matched, AI crawlers included, but only if your key's answer has the `bot` object. If yours has `is_hosting` and no `bot`, [nobody looked](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#a-missing-field-is-not-false), so leave `hosting` out.
+- **`hosting` can stop AI crawlers.** Google, Bing, Apple and DuckDuckGo publish their crawlers' addresses, and the Worker lets those by whatever they matched. Any other crawler passes when its owner vouches for the address, which only an answer with the `bot` object says. If your key's answers have `is_hosting` and no `bot`, [nobody looked](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#a-missing-field-is-not-false).
 
 For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged.
 
@@ -112,17 +112,17 @@ The key is the secret `VPNDETECTION_API_KEY`. Change it in the same place, or wi
 
 ## Costs and failures
 
-Each visitor costs you one lookup an hour, and one more in every other Cloudflare data center they reach you through. All that a page loads shares its answer, unless you set `CACHE_TTL` to `0`. Images and scripts are checked like pages, since many apps answer `/login/x.css` with the login page, and only `OPTIONS` requests go by unchecked. Every request also counts against your Workers plan. To save those, give a folder such as `example.com/assets/*` a route with no Worker, and the more specific route wins.
+Each visitor costs you one lookup an hour, and one more in every other Cloudflare data center they reach you through. All that a page loads shares its answer, unless you set `CACHE_TTL` to `0`. Images and scripts are checked like pages, since many apps answer `/login/x.css` with the login page, and the only request that goes by unchecked is the `OPTIONS` one a browser sends ahead of a call to another site. Every request also counts against your Workers plan. To save those, give a folder such as `example.com/assets/*` a route with no Worker, and the more specific route wins.
 
-`ALLOW_PATHS` looks at the path as it was sent, so `/webhooks/..%2Fadmin` is checked although it starts with an allowed prefix.
+`ALLOW_PATHS` looks at the path as it was sent, so `/webhooks/..%2Fadmin` is checked although it starts with an allowed prefix, and `/webhooks/group%2Fproject` isn't.
 
 When there is no answer, the visitor gets in. With `FAIL_CLOSED` they meet your `ACTION` instead, so `challenge` asks everybody for the check while an outage lasts, and `block` turns everybody away. What you see of it depends on the reason:
 
 | What happened | Where it shows |
 | --- | --- |
 | Your organization's [quota](https://docs.vpndetection.io/api/rate-limits?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#past-your-quota) is used | an error in the log once a minute, `quota_exceeded` in the header, and the `workers.dev` page |
-| The key was refused | `unauthorized` or `forbidden` in the header, and the `workers.dev` page. The log says nothing, so open that page after you rotate a key. A key limited to certain source addresses is refused too, since a Worker has no fixed one to put on its list |
-| No answer in time | `network` in the header |
+| The key was refused | an error in the log once a minute, `unauthorized` or `forbidden` in the header, and the `workers.dev` page. A key limited to certain source addresses is refused too, since a Worker has no fixed one to put on its list |
+| No answer in time | a warning in the log once a minute, and `network` in the header. The visitor isn't looked up again for ten seconds, so a page full of images doesn't wait for each one |
 | A setting is misspelled | the log and the `workers.dev` page name it, and nobody is checked until you correct it |
 
 ## What it sends

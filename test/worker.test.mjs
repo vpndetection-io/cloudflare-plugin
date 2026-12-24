@@ -491,9 +491,29 @@ describe('what is never checked', () => {
         assert.equal((await visit(mf, VPN, '/webhooks/stripe', { method: 'POST', body: '{}' })).response.status, 200);
         assert.equal((await visit(mf, VPN, '/assets/site.css')).response.status, 200);
         const preflight = { Origin: 'https://app.example', 'Access-Control-Request-Method': 'POST' };
-        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS', headers: preflight })).response.status, 200);
+        const asking = await worker({ ACTION: 'challenge', TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET_KEY: 'turnstile-secret' });
+        assert.equal((await visit(asking, VPN, '/', { method: 'OPTIONS', headers: preflight })).response.status, 200);
         assert.equal(stub.lookups, 0);
-        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS' })).response.status, 403, 'no preflight: a visit');
+        assert.equal((await visit(asking, VPN, '/', { method: 'OPTIONS' })).response.status, 403, 'no preflight: a visit');
+        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS', headers: preflight })).response.status, 403,
+            'no challenge to pass: a visitor can write one too');
+    });
+
+    test('a request your site fails on is sent to it once', async () => {
+        stub = freshStub();
+        const prelude = `const real = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const answer = await real(request);
+    if (new URL(request.url).pathname === '/drops') {
+        throw new Error('the site hung up');
+    }
+    return answer;
+};`;
+        const mf = await worker({}, { prelude: prelude });
+        const outcome = await visit(mf, '45.33.32.156', '/drops').then((v) => v.response.status, () => 'failed');
+        assert.notEqual(outcome, 200);
+        assert.equal(stub.origin.length, 1);
     });
 
     test('no copy of the header a visitor sends reaches the site, spelled as a server might read it', async () => {
@@ -669,8 +689,8 @@ describe('caching', () => {
         }
     });
 
-    test('a 200 that is not a JSON object is never kept', async () => {
-        for (const bad of ['<html>maintenance</html>', 'null']) {
+    test('a 200 that is no lookup\'s answer is never kept', async () => {
+        for (const bad of ['<html>maintenance</html>', 'null', '{"message":"maintenance"}']) {
             stub = freshStub();
             stub.apiBody = bad;
             const dir = await mkdtemp(join(tmpdir(), 'cf-cache-'));

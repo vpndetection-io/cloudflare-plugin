@@ -56,7 +56,8 @@ async function keep(key: Request, response: Response, warn: (message: string) =>
     }
 }
 
-// An answer that is no JSON object is some proxy's or error page's: kept, it would answer every visit from that address.
+// A body without what every lookup answers is some proxy's or error page's: kept, it would answer every visit from that
+// address.
 function lifeSeconds(body: string, ttlS: number): number | undefined {
     let answer: unknown;
     try {
@@ -64,7 +65,7 @@ function lifeSeconds(body: string, ttlS: number): number | undefined {
     } catch {
         return undefined;
     }
-    if (typeof answer !== 'object' || answer === null) {
+    if (typeof answer !== 'object' || answer === null || !('ip' in answer) || !('is_bogon' in answer)) {
         return undefined;
     }
     return 'cap_reached' in answer && answer.cap_reached === true ? Math.min(ttlS, SHORT_LIFE_S) : ttlS;

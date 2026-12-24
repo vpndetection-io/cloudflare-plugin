@@ -1,3 +1,4 @@
+import { waitUntil } from 'cloudflare:workers';
 import { VPNDetection, VPNDetectionError } from 'vpndetection';
 import { createCore, type Core, type Lookup } from 'vpndetection/middleware';
 
@@ -37,18 +38,22 @@ export interface ForwardedRecord {
 }
 
 export default {
-    // A failure of the Worker's own never takes the site down: the visitor goes on to it.
+    // A failure of the Worker's own never takes the site down: the visitor goes on to it. The site is asked out of the
+    // catch's reach, or a request it failed on would be sent to it twice.
     fetch: async (request, env) => {
+        let answer: Response | Request;
         try {
-            return await handle(request, env);
+            answer = await handle(request, env);
         } catch (err) {
             console.error('[vpndetection] letting a request through after an error:', err);
-            return forward(request, undefined);
+            answer = forward(request, undefined);
         }
+        return answer instanceof Request ? fetch(answer) : answer;
     },
 } satisfies ExportedHandler<Env>;
 
-async function handle(request: Request, env: Env): Promise<Response> {
+/** What the visitor gets: an answer of the Worker's, or the request to send on to your site. */
+async function handle(request: Request, env: Env): Promise<Response | Request> {
     const runtime = runtimeFor(env);
     const url = new URL(request.url);
     if (isSetupHost(url.hostname)) {
@@ -66,7 +71,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const outcome = await verify(request, ip, turnstile.secretKey);
         return outcome.passed ? outcome.response : challengePage(request, ip, turnstile.siteKey, outcome.back);
     }
-    if (isPreflight(request) || isAllowed(settings, ip, request.url)) {
+    if ((turnstile !== undefined && isPreflight(request)) || isAllowed(settings, ip, request.url)) {
         return forward(request, undefined);
     }
     const { lookup, claim } = runtime.failures.get(ip) ?? await classify(runtime, request, ip);
@@ -210,10 +215,12 @@ async function classify(
 }
 
 /**
- * Classify the visitor, bounded here too: a lookup another request started can be awaited by this one,
- * and must not hold it past the deadline if that request goes away.
+ * Classify the visitor. Another request can await the lookup this one starts, so it runs to its end though this
+ * visitor goes away, and the wait is bounded here too.
  */
 async function evaluate(core: Core<Request>, request: Request, timeoutMs: number): Promise<Lookup> {
+    const found = core.evaluate(request);
+    waitUntil(found.catch(() => undefined));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Lookup>((resolve) => {
         timer = setTimeout(() => resolve({
@@ -223,7 +230,7 @@ async function evaluate(core: Core<Request>, request: Request, timeoutMs: number
         }), timeoutMs + 250);
     });
     try {
-        return (await Promise.race([core.evaluate(request), late])) ?? { blocked: false };
+        return (await Promise.race([found, late])) ?? { blocked: false };
     } finally {
         if (timer !== undefined) {
             clearTimeout(timer);
@@ -305,7 +312,7 @@ function record(lookup: Lookup, verdict: Verdict, challenge?: 'passed'): Forward
  * On to your site, carrying the answer. **Any copy of the header the visitor sent is deleted first**, in any
  * spelling a server reads as the same name (PHP and other CGI-style ones read `_` as `-`), which is what lets your site trust it: otherwise a visitor could say what they liked about themselves.
  */
-function forward(request: Request, rec: ForwardedRecord | undefined): Promise<Response> {
+function forward(request: Request, rec: ForwardedRecord | undefined): Request {
     const headers = new Headers(request.headers);
     for (const name of [...headers.keys()]) {
         if (name.toLowerCase().replace(/[_.]/g, '-') === RECORD_HEADER.toLowerCase()) {
@@ -315,7 +322,7 @@ function forward(request: Request, rec: ForwardedRecord | undefined): Promise<Re
     if (rec !== undefined) {
         headers.set(RECORD_HEADER, asciiJson(rec));
     }
-    return fetch(new Request(request, { headers: headers }));
+    return new Request(request, { headers: headers });
 }
 
 // A header value is bytes, so a city or a company named in another script travels as JSON's own escapes.
@@ -338,7 +345,8 @@ function clientIp(request: Request): string | undefined {
 }
 
 // What a browser asks before a cross-origin request. It carries no cookie, so a visitor who passed a challenge would be
-// challenged again. Any other OPTIONS request is judged as a visit, since a site can answer one with the page.
+// challenged again: with no challenge it is judged as any request, since a visitor can write one and a site can answer
+// it with the page.
 function isPreflight(request: Request): boolean {
     return request.method === 'OPTIONS' && request.headers.has('Origin')
         && request.headers.has('Access-Control-Request-Method');
