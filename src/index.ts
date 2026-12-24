@@ -66,10 +66,13 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const outcome = await verify(request, ip, turnstile.secretKey);
         return outcome.passed ? outcome.response : challengePage(request, ip, turnstile.siteKey, outcome.back);
     }
-    if (request.method === 'OPTIONS' || isAllowed(settings, ip, request.url)) {
+    if (isPreflight(request) || isAllowed(settings, ip, request.url)) {
         return forward(request, undefined);
     }
-    const { lookup, claim } = await classify(runtime, request, ip);
+    const { lookup, claim } = runtime.failures.get(ip) ?? await classify(runtime, request, ip);
+    if (lookup.error !== undefined) {
+        runtime.failures.keep(ip, lookup);
+    }
     const verdict = judge(lookup, settings, warn, claim);
     const forwarding = settings.forward;
     if (!verdict.matched) {
@@ -99,6 +102,7 @@ interface Ready {
     core: Core<Request>;
     /** Present while `BLOCK` names `spoofed`. */
     claims?: Claims;
+    failures: Failures;
     warn: (message: string) => void;
 }
 
@@ -107,6 +111,30 @@ const ENV_NAMES: (keyof Env)[] = [
     'ALLOW_PATHS', 'BLOCK_MESSAGE', 'TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'FAIL_CLOSED', 'FORWARD',
     'TIMEOUT_MS', 'CACHE_TTL',
 ];
+
+// Each file of a page is checked, so while the API is down one failed lookup stands for its address this long.
+const FAILURE_LIFE_MS = 10_000;
+const FAILURES_KEPT = 1000;
+
+class Failures {
+    readonly #kept = new Map<string, { until: number; lookup: Lookup }>();
+
+    get(ip: string | undefined): { lookup: Lookup; claim?: Claim } | undefined {
+        const entry = ip === undefined ? undefined : this.#kept.get(ip);
+        return entry !== undefined && entry.until > Date.now() ? { lookup: entry.lookup } : undefined;
+    }
+
+    // The first failure's time stands, so an address is asked about again once it's over.
+    keep(ip: string | undefined, lookup: Lookup): void {
+        if (ip === undefined || this.get(ip) !== undefined) {
+            return;
+        }
+        if (this.#kept.size >= FAILURES_KEPT) {
+            this.#kept.clear();
+        }
+        this.#kept.set(ip, { until: Date.now() + FAILURE_LIFE_MS, lookup: lookup });
+    }
+}
 
 let memo: { key: string; runtime: Runtime } | undefined;
 
@@ -134,14 +162,18 @@ function runtimeFor(env: Env): Runtime {
         // allowBots is what sends the agent; the rules judge the verdict, and warn of a plan without one.
         const spoofed = settings.block.includes('spoofed');
         const core = createCore<Request>({
-            client: client, timeoutMs: settings.timeoutMs, retries: 0, onWarn: warn,
+            client: client, timeoutMs: settings.timeoutMs, retries: 0,
+            // The core logs a failed lookup, a refused key and a used-up quota, each at most once a minute, and says
+            // what became of the visitor, which failClosed decides here as judge does below.
+            failClosed: settings.failClosed, onWarn: (message) => console.warn(message),
+            onError: (message) => console.error(message),
             allowBots: spoofed, onMissingField: 'ignore',
         }, clientIp, (request) => sentAgents.get(request));
         const claims = spoofed
             ? crawlerClaims(settings.apiKey, settings.baseUrl ?? DEFAULT_BASE_URL, settings.cacheTtl, warn)
             : undefined;
         runtime = {
-            ok: true, settings: settings, client: client, core: core, warn: warn,
+            ok: true, settings: settings, client: client, core: core, failures: new Failures(), warn: warn,
             ...(claims === undefined ? {} : { claims: claims }),
         };
     }
@@ -165,6 +197,10 @@ async function classify(
         sentAgents.set(request, planned.agent);
     }
     const lookup = await evaluate(core, request, settings.timeoutMs);
+    if (lookup.error !== undefined) {
+        // The API judged no agent, so none is counted against the address.
+        return planned.claim === undefined ? { lookup: lookup } : { lookup: lookup, claim: planned.claim };
+    }
     try {
         await claims.note(ip, planned, lookup.result?.userAgent?.verdict);
     } catch (err) {
@@ -245,7 +281,7 @@ function describe(err: unknown): string {
         case 'network':
             return 'the API could not be reached';
         case 'quota_exceeded':
-            return 'your organization\'s lookups with every field are used until they renew or the plan is raised';
+            return 'your organization\'s quota is used, and lookups are refused until it resets';
         default:
             return err.message;
         }
@@ -266,12 +302,16 @@ function record(lookup: Lookup, verdict: Verdict, challenge?: 'passed'): Forward
 }
 
 /**
- * On to your site, carrying the answer. **Any copy of the header the visitor sent is deleted first**,
- * which is what lets your site trust it: otherwise a visitor could say what they liked about themselves.
+ * On to your site, carrying the answer. **Any copy of the header the visitor sent is deleted first**, in any
+ * spelling a server reads as the same name (PHP and other CGI-style ones read `_` as `-`), which is what lets your site trust it: otherwise a visitor could say what they liked about themselves.
  */
 function forward(request: Request, rec: ForwardedRecord | undefined): Promise<Response> {
     const headers = new Headers(request.headers);
-    headers.delete(RECORD_HEADER);
+    for (const name of [...headers.keys()]) {
+        if (name.toLowerCase().replace(/[_.]/g, '-') === RECORD_HEADER.toLowerCase()) {
+            headers.delete(name);
+        }
+    }
     if (rec !== undefined) {
         headers.set(RECORD_HEADER, asciiJson(rec));
     }
@@ -289,10 +329,19 @@ function asciiJson(value: ForwardedRecord): string {
     return out;
 }
 
-// The edge sets CF-Connecting-IP itself, replacing any a visitor sends.
+// The edge sets CF-Connecting-IP itself, replacing any a visitor sends. A zone whose Pseudo IPv4 setting overwrites headers
+// gets an IPv6 visitor's there as an address of 240.0.0.0/4, which nobody connects from, and their own beside it.
 function clientIp(request: Request): string | undefined {
-    const ip = request.headers.get('CF-Connecting-IP')?.trim();
-    return ip === undefined || ip === '' ? undefined : ip;
+    const ip = request.headers.get('CF-Connecting-IP')?.trim() ?? '';
+    const own = /^2(?:4\d|5[0-5])\./.test(ip) ? request.headers.get('CF-Connecting-IPv6')?.trim() ?? '' : '';
+    return own || ip || undefined;
+}
+
+// What a browser asks before a cross-origin request. It carries no cookie, so a visitor who passed a challenge would be
+// challenged again. Any other OPTIONS request is judged as a visit, since a site can answer one with the page.
+function isPreflight(request: Request): boolean {
+    return request.method === 'OPTIONS' && request.headers.has('Origin')
+        && request.headers.has('Access-Control-Request-Method');
 }
 
 function userAgent(request: Request): string | undefined {

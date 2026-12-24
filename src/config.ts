@@ -1,6 +1,8 @@
 import { Address4, Address6 } from 'ip-address';
 import * as z from 'zod/mini';
 
+import { SEARCH_ENGINES } from './ranges.js';
+
 /**
  * What the Worker can act on: each is one member of a lookup answer. `spoofed` is the one that sends the
  * visitor's `User-Agent` with the lookup, and only while `BLOCK` names it.
@@ -50,7 +52,12 @@ export interface Settings {
 export type Parsed = { ok: true; settings: Settings } | { ok: false; problems: string[] };
 
 const schema = z.object({
-    VPNDETECTION_API_KEY: field((v, fail) => (v === '' ? fail('is not set: add it as a secret') : v)),
+    VPNDETECTION_API_KEY: field((v, fail) => {
+        if (v === '') {
+            return fail('is not set: add it as a secret');
+        }
+        return /^[!-~]+$/.test(v) ? v : fail('holds a character no key has: copy it again from the console');
+    }),
     VPNDETECTION_BASE_URL: field((v, fail) => {
         if (v === '') {
             return undefined;
@@ -123,9 +130,27 @@ export function parseEnv(env: Env): Parsed {
     };
 }
 
-// What a server can read as a step up or a separator: `/webhooks/..%2Fadmin` is `/admin` to many, `/webhooks/..;/admin` to
-// Java's, which read a part up to its first semicolon, and `/webhooks/..%252Fadmin` where two of them decode in turn.
-const EVASIVE = /(?:^|[/\\])\.\.?(?:[/\\;]|$)|\\|%2f|%3b|%5c|%2e|%25/i;
+// A step up or in place, with either slash and with the semicolon a Java server ends a part of a path at.
+const DOTS = /(?:^|[/\\])\.\.?(?:[/\\;]|$)/;
+
+/**
+ * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
+ * `/webhooks/..%252Fadmin` where a proxy and an app each decode it once. An escape that hides no step is let be.
+ */
+function leadsOut(rest: string): boolean {
+    let text = rest;
+    for (let round = 0; round < 4; round++) {
+        if (DOTS.test(text)) {
+            return true;
+        }
+        const decoded = text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+        if (decoded === text) {
+            return false;
+        }
+        text = decoded;
+    }
+    return true;
+}
 
 /**
  * Whether `ALLOW_IPS` or `ALLOW_PATHS` keeps a request to `url` from being looked up. A path is judged as it was sent,
@@ -134,8 +159,16 @@ const EVASIVE = /(?:^|[/\\])\.\.?(?:[/\\;]|$)|\\|%2f|%3b|%5c|%2e|%25/i;
  */
 export function isAllowed(settings: Settings, ip: string | undefined, url: string): boolean {
     const path = url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
-    return settings.allowPaths.some((prefix) => path.startsWith(prefix) && !EVASIVE.test(path.slice(prefix.length)))
+    return settings.allowPaths.some((prefix) => path.startsWith(prefix) && !leadsOut(path.slice(prefix.length)))
         || (ip !== undefined && inRanges(ip, settings.allowIps));
+}
+
+let searchEngines: (Address4 | Address6)[] | undefined;
+
+/** Whether Google, Bing, Apple or DuckDuckGo publishes the address as one of its crawlers'. */
+export function isSearchCrawler(ip: string): boolean {
+    searchEngines ??= SEARCH_ENGINES.flatMap((block) => parseAddress(block) ?? []);
+    return inRanges(ip, searchEngines);
 }
 
 /** Whether an address is one of the ranges, or addresses, given. */

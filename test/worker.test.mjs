@@ -63,6 +63,16 @@ ANSWERS['81.2.69.143'] = { ...ANSWERS[CLEAN], ip: '81.2.69.143' };
 // Googlebot's network, vouched for, from an address the stub's agent check does not bear Googlebot out on.
 ANSWERS['66.249.66.2'] = { ...ANSWERS[CRAWLER], ip: '66.249.66.2' };
 
+// A relay whose address a proxy pool holds as well, and a crawler's address on a plan that answers is_hosting and no bot.
+const POOLED_RELAY = '146.75.128.1';
+ANSWERS[POOLED_RELAY] = {
+    ...ANSWERS[RELAY], ip: POOLED_RELAY, is_pubproxy: true, is_resproxy: true, is_mobproxy: true, is_dcproxy: true, is_ispproxy: true,
+};
+const UNVOUCHED_CRAWLER = '66.249.66.4';
+ANSWERS[UNVOUCHED_CRAWLER] = {
+    ...Object.fromEntries(Object.entries(NEUTRAL).filter(([k]) => k !== 'bot')), ip: UNVOUCHED_CRAWLER, is_hosting: true,
+};
+
 const BUNDLE = new URL('../dist/index.js', import.meta.url).pathname;
 
 let stub = freshStub();
@@ -300,6 +310,44 @@ describe('signals', () => {
         assert.equal((await visit(mf, '45.33.32.157')).response.status, 403);
     });
 
+    test('a privacy relay seen in a proxy pool is no proxy either', async () => {
+        stub = freshStub();
+        const proxies = 'hosting,pubproxy,resproxy,mobproxy,dcproxy,ispproxy';
+        assert.equal((await visit(await worker({ BLOCK: proxies }), POOLED_RELAY)).response.status, 200);
+        assert.equal((await visit(await worker({ BLOCK: `${proxies},relay` }), POOLED_RELAY)).response.status, 403);
+    });
+
+    test('a search engine\'s crawler passes on a plan whose answer vouches for no bot', async () => {
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'hosting' });
+        const { response, origin } = await visit(mf, UNVOUCHED_CRAWLER);
+        assert.equal(response.status, 200);
+        assert.equal(forwarded(origin).exempt, 'verified-bot');
+        assert.equal((await visit(mf, '45.33.32.157')).response.status, 403);
+    });
+
+    test('a refused key is said in the log, since every visitor then goes through', async () => {
+        for (const status of [401, 403]) {
+            stub = freshStub();
+            stub.apiStatus = status;
+            const logs = [];
+            const mf = await worker({}, { handleStructuredLogs: (log) => logs.push(log.message) });
+            assert.equal((await visit(mf, VPN)).response.status, 200);
+            assert.ok(logs.some((line) => line.includes('the API refused this API key') && line.includes('let through')),
+                `${status}: ${logs.join('\n')}`);
+        }
+    });
+
+    test('while the API is down, a page\'s files wait on one failed lookup and not on one each', async () => {
+        stub = freshStub();
+        stub.apiStatus = 500;
+        const mf = await worker({});
+        for (let i = 0; i < 5; i++) {
+            assert.equal(forwarded((await visit(mf, VPN)).origin).error, 'server_error');
+        }
+        assert.equal(stub.lookups, 1);
+    });
+
     test('a free answer without the network\'s type is still read', async () => {
         stub = freshStub();
         const mf = await worker({ BLOCK: 'vpn', FAIL_CLOSED: 'true' });
@@ -442,8 +490,33 @@ describe('what is never checked', () => {
         const mf = await worker({ ALLOW_PATHS: '/webhooks/, /assets/' });
         assert.equal((await visit(mf, VPN, '/webhooks/stripe', { method: 'POST', body: '{}' })).response.status, 200);
         assert.equal((await visit(mf, VPN, '/assets/site.css')).response.status, 200);
-        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS' })).response.status, 200);
+        const preflight = { Origin: 'https://app.example', 'Access-Control-Request-Method': 'POST' };
+        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS', headers: preflight })).response.status, 200);
         assert.equal(stub.lookups, 0);
+        assert.equal((await visit(mf, VPN, '/', { method: 'OPTIONS' })).response.status, 403, 'no preflight: a visit');
+    });
+
+    test('no copy of the header a visitor sends reaches the site, spelled as a server might read it', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/open/' });
+        const forged = { 'X-VPNDetection': '{}', X_VPNDetection: '{}', 'x.vpndetection': '{}' };
+        const { origin } = await visit(mf, VPN, '/open/', { headers: forged });
+        assert.deepEqual(Object.keys(origin.headers).filter((name) => name.includes('vpndetection')), []);
+    });
+
+    test('an IPv6 visitor is judged by their own address where Pseudo IPv4 overwrites it', async () => {
+        stub = freshStub();
+        const mf = await worker();
+        const own = { 'CF-Connecting-IPv6': VPN_V6 };
+        assert.equal((await visit(mf, '240.16.0.1', '/', { headers: own })).response.status, 403);
+        assert.equal((await visit(mf, CLEAN, '/', { headers: own })).response.status, 200, 'a forged one beside a real address');
+    });
+
+    test('a key with a stray character is named on the setup page', async () => {
+        stub = freshStub();
+        const mf = await worker({ VPNDETECTION_API_KEY: 'id_test\u200b' });
+        const response = await mf.dispatchFetch(`${SETUP}/`, { headers: { 'CF-Connecting-IP': CLEAN, ...BROWSER } });
+        assert.match(await response.text(), /VPNDETECTION_API_KEY.*copy it again/);
     });
 
     test('a path that ends like a static file is checked, since a site can answer it with a page', async () => {
@@ -468,6 +541,9 @@ describe('what is never checked', () => {
             assert.equal(origin, undefined, path);
         }
         assert.equal((await visit(mf, VPN, '/webhooks/v1.2/a..b')).response.status, 200, 'dots inside a name are fine');
+        for (const path of ['/webhooks/group%2Fproject/trigger', '/webhooks/50%25-off.png', '/webhooks/100%', '/webhooks/a%3Bb']) {
+            assert.equal((await visit(mf, VPN, path)).response.status, 200, `${path} leads nowhere else`);
+        }
     });
 
     test('an ALLOW_PATHS entry with an escape of its own still matches', async () => {
@@ -741,7 +817,7 @@ describe('setup page', () => {
         const mf = await worker();
         const response = await mf.dispatchFetch(`${SETUP}/`, { headers: { 'CF-Connecting-IP': CAPPED, ...BROWSER } });
         const body = await response.text();
-        assert.match(body, /couldn't be looked up: your organization&#39;s lookups with every field are used/);
+        assert.match(body, /couldn't be looked up: your organization&#39;s quota is used, and lookups are refused/);
         assert.match(body, /the Worker would let you through/);
     });
 
