@@ -1,6 +1,7 @@
 // The built Worker in workerd, through Miniflare: every outbound request lands in a stub that plays the
 // API, Turnstile and the site behind the Worker.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -466,6 +467,8 @@ describe('signals', () => {
         assert.equal((await visit(mf, CRAWLER, '/', { headers: padded })).response.status, 200, 'vouched for');
         const behind = { 'User-Agent': `x-bot ${'x'.repeat(1100)} ${GOOGLEBOT}` };
         assert.equal((await visit(mf, '81.2.69.143', '/', { headers: behind })).response.status, 403, 'behind another name');
+        const decoy = { 'User-Agent': `x-bot ${'x'.repeat(1100)} ${GPTBOT}` };
+        assert.equal((await visit(mf, '81.2.69.143', '/', { headers: decoy })).response.status, 403, 'and of any other crawler');
         assert.equal((await visit(mf, '45.33.32.156', '/', { headers: padded })).response.status, 200, 'a plan with no verdict');
     });
 
@@ -490,6 +493,11 @@ describe('signals', () => {
         assert.equal((await claims(GOOGLEBOT)).response.status, 403);
         const ads = 'Mozilla/5.0 (compatible; adidxbot/2.0; +http://www.bing.com/bingbot.htm)';
         assert.equal((await claims(ads)).response.status, 200, 'a link to Bingbot\'s page');
+        for (const link of ['http://x,Googlebot/2.1', '+http://example.com/Googlebot/2.1',
+            '+http://www.bing.com/bingbot.htm/Googlebot/2.1']) {
+            const hidden = `Mozilla/5.0 (compatible; ${link})`;
+            assert.equal((await claims(hidden)).response.status, 403, `a name in a link: ${link}`);
+        }
         assert.equal((await visit(mf, CRAWLER, '/', { headers: { 'User-Agent': GOOGLEBOT } })).response.status, 200);
     });
 
@@ -504,6 +512,29 @@ describe('signals', () => {
         await new Promise((resolve) => setTimeout(resolve, 10_200));
         assert.equal((await claims(5)).response.status, 200);
         assert.deepEqual(stub.agentsSent, [null], 'the SDK withheld it');
+    });
+
+    test('an honest bot isn\'t refused for a forged crawler on its address', async () => {
+        // The record as other copies of the Worker left it: two bots judged and passed, one of them found forged since.
+        const tagOf = (agent) => createHash('sha256').update(agent).digest('hex').slice(0, 16);
+        const bot = 'uptime-monitor-bot/2.0';
+        const turned = 'price-watch-bot/1.0';
+        const tags = [tagOf(bot), tagOf(turned)];
+        const record = JSON.stringify({ agents: tags, honest: tags, forged: [tagOf(turned)], until: Date.now() + 3_600_000 });
+        const prelude = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async () => undefined,
+        } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: prelude });
+        const claims = (agent) => visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } });
+        // At once, so each goes ahead of the others' verdicts and the SDK has counted its four.
+        stub.apiDelayMs = 300;
+        const forged = await Promise.all([1, 2, 3, 4].map((i) => claims(`${GOOGLEBOT} ${i}`)));
+        assert.deepEqual(forged.map((v) => v.response.status), Array(4).fill(403));
+        assert.equal((await claims(bot)).response.status, 200);
+        assert.equal(stub.agentsSent.at(-1), null, 'the SDK withheld it');
+        assert.equal((await claims(turned)).response.status, 403, 'the later verdict stands');
     });
 
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
@@ -806,6 +837,47 @@ describe('caching', () => {
             await visit(mf, CLEAN, '/', { headers: { 'User-Agent': `${GOOGLEBOT} ${i}` } });
         }
         assert.deepEqual(records.map((record) => record.agents.length), [1, 3]);
+    });
+
+    test('a visit that adds nothing to an address\'s crawler record never renews it', async () => {
+        // A cache that loses every record, so each visit writes what the Worker remembers.
+        const losing = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async () => undefined,
+            put: async (key, response) => {
+                if (key.url.includes('/__agents/')) { console.log('record ' + await response.text()); }
+            },
+        } } });`;
+        stub = freshStub();
+        const records = [];
+        const mf = await worker({ BLOCK: 'spoofed' }, {
+            prelude: losing,
+            handleStructuredLogs: ({ message }) => {
+                if (message.startsWith('record ')) {
+                    records.push(JSON.parse(message.slice('record '.length)));
+                }
+            },
+        });
+        for (const agent of [GOOGLEBOT, GOOGLEBOT, GOOGLEBOT, `${GOOGLEBOT} 2`]) {
+            await visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const [first, second, third, grown] = records.map((record) => record.until);
+        assert.deepEqual([second, third], [first, first]);
+        assert.ok(grown > first, 'a new agent does');
+    });
+
+    test('a cache that never answers holds no visitor past the time limit', async () => {
+        const stalled = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async () => undefined,
+            put: (key) => key.url.includes('/__agents/') ? new Promise(() => {}) : Promise.resolve(),
+        } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '3000' }, { prelude: stalled });
+        const forged = await Promise.race([
+            visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } }),
+            new Promise((resolve) => setTimeout(() => resolve(undefined), 15_000)),
+        ]);
+        assert.equal(forged?.response.status, 403);
     });
 
     test('each API request names the Worker and its version', async () => {

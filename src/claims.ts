@@ -12,13 +12,14 @@ const AGENTS_TTL_S = 3600;
 // The SDK's core reads this much of an agent, and sends none that names its crawler only past it.
 const AGENT_BYTES = 1024;
 
-// The crawlers whose owners publish every address they come from, as isSearchCrawler reads them. A link to a page about one
-// is no claim to be it: Microsoft's own AdIdxBot links to bingbot.htm.
+// The crawlers whose owners publish every address they come from, as isSearchCrawler reads them.
 const PUBLISHED = /googlebot|bingbot|applebot|duckduckbot/i;
-const LINK = /https?:\/\/[^\s;)]+/gi;
+
+// Microsoft's own AdIdxBot links to this page and is no Bingbot. Any other link is read, or a name could hide in one.
+const BINGBOT_PAGE = /https?:\/\/www\.bing\.com\/bingbot\.htm(?![\w/])/gi;
 
 function namesPublished(agent: string): boolean {
-    return PUBLISHED.test(agent.replace(LINK, ''));
+    return PUBLISHED.test(agent.replace(BINGBOT_PAGE, ''));
 }
 
 // How many addresses a copy of the Worker remembers itself.
@@ -44,12 +45,14 @@ export interface Claims {
 
 interface Seen {
     agents: string[];
-    /** Those of `agents` that the API judged to be no forgery. */
+    /** Those of `agents` that the API judged to be no forgery, and those it ever judged to be one. */
     honest: string[];
-    spoofed: boolean;
+    forged: string[];
+    /** When the record is over, `ttlS` after it last gained something: a visit that adds nothing never renews it. */
+    until: number;
 }
 
-const NOTHING: Seen = { agents: [], honest: [], spoofed: false };
+const NOTHING: Seen = { agents: [], honest: [], forged: [], until: 0 };
 
 /**
  * Only a crawler's agent rides a lookup, and one address is looked up with at most
@@ -67,16 +70,16 @@ export function crawlerClaims(
         return new Request(`${baseUrl}/__agents/${encodeURIComponent(ip)}?k=${keyTag}`);
     };
     // Beside the cache, which can lose a record, and where two answers at once would write over each other's.
-    const memory = new Map<string, { until: number; seen: Seen }>();
+    const memory = new Map<string, Seen>();
     const recall = (ip: string, stored: Seen | undefined): Seen => {
-        const own = memory.get(ip);
-        if (own === undefined || own.until <= Date.now()) {
-            return stored ?? NOTHING;
-        }
+        const own = memory.get(ip) ?? NOTHING;
+        const live = [own.until > Date.now() ? own : NOTHING, stored ?? NOTHING];
+        const forged = [...new Set(live.flatMap((seen) => seen.forged))];
         return {
-            agents: [...new Set([...own.seen.agents, ...(stored?.agents ?? [])])],
-            honest: [...new Set([...own.seen.honest, ...(stored?.honest ?? [])])],
-            spoofed: own.seen.spoofed || stored?.spoofed === true,
+            agents: [...new Set(live.flatMap((seen) => seen.agents))],
+            honest: [...new Set(live.flatMap((seen) => seen.honest))].filter((tag) => !forged.includes(tag)),
+            forged: forged,
+            until: Math.max(...live.map((seen) => seen.until)),
         };
     };
     return {
@@ -84,27 +87,30 @@ export function crawlerClaims(
             if (userAgent === undefined || !namesCrawler(userAgent)) {
                 return {};
             }
-            const head = new TextDecoder().decode(new TextEncoder().encode(userAgent).subarray(0, AGENT_BYTES));
-            if (!namesCrawler(head) || (namesPublished(userAgent) && !namesPublished(head))) {
+            const doubted = namesPublished(userAgent);
+            // The core sends the head alone, so a crawler that only the rest names would be judged by another name.
+            const bytes = new TextEncoder().encode(userAgent);
+            const head = new TextDecoder().decode(bytes.subarray(0, AGENT_BYTES));
+            const rest = new TextDecoder().decode(bytes.subarray(AGENT_BYTES));
+            if (!namesCrawler(head) || namesCrawler(rest) || (doubted && !namesPublished(head))) {
                 return { claim: { sent: false, spoofedBefore: false, doubted: true } };
             }
-            const doubted = namesPublished(userAgent);
             if (ip === undefined) {
                 return { agent: userAgent, claim: { sent: true, spoofedBefore: false, doubted: doubted } };
             }
             const tag = await digest(userAgent);
             const seen = recall(ip, await read(await keyOf(ip), warn));
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
-                return { agent: userAgent, tag: tag, claim: { sent: true, spoofedBefore: seen.spoofed, doubted: doubted } };
+                return { agent: userAgent, tag: tag, claim: { sent: true, spoofedBefore: seen.forged.length > 0, doubted: doubted } };
             }
-            return { claim: { sent: false, spoofedBefore: seen.spoofed, doubted: doubted } };
+            return { claim: { sent: false, spoofedBefore: seen.forged.length > 0, doubted: doubted } };
         },
         withheld: async (ip, planned, claim) => {
             const seen = ip === undefined ? NOTHING : recall(ip, await read(await keyOf(ip), warn));
             if (planned.tag !== undefined && seen.honest.includes(planned.tag)) {
                 return { sent: false, spoofedBefore: false };
             }
-            return { ...claim, sent: false, spoofedBefore: seen.spoofed };
+            return { ...claim, sent: false, spoofedBefore: seen.forged.length > 0 };
         },
         note: async (ip, planned, verdict) => {
             if (ip === undefined || planned.tag === undefined) {
@@ -113,25 +119,36 @@ export function crawlerClaims(
             const key = await keyOf(ip);
             const stored = await read(key, warn);
             const seen = recall(ip, stored);
+            const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, planned.tag])] : seen.forged;
+            const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, planned.tag])];
             const next: Seen = {
                 agents: [...new Set([...seen.agents, planned.tag])],
-                honest: verdict === undefined || verdict === 'spoofed' ? seen.honest : [...new Set([...seen.honest, planned.tag])],
-                spoofed: seen.spoofed || verdict === 'spoofed',
+                honest: honest.filter((tag) => !forged.includes(tag)),
+                forged: forged,
+                until: seen.until,
             };
+            if (!same(next, seen)) {
+                next.until = Date.now() + keptS * 1000;
+            }
             if (memory.size >= REMEMBERED && !memory.has(ip)) {
                 memory.clear();
             }
-            memory.set(ip, { until: Date.now() + keptS * 1000, seen: next });
+            memory.set(ip, next);
             // One the cache could not read is never written over, and one it holds already is left as it is.
-            if (stored === undefined || (stored.spoofed === next.spoofed && stored.agents.length === next.agents.length
-                && stored.honest.length === next.honest.length)) {
+            if (stored === undefined || same(next, stored)) {
                 return;
             }
             await caches.default.put(key, new Response(JSON.stringify(next), {
-                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${keptS}` },
+                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - Date.now()) / 1000)}` },
             }));
         },
     };
+}
+
+// Each list only grows, `honest` aside, which loses a tag only to `forged`.
+function same(one: Seen, other: Seen): boolean {
+    return one.agents.length === other.agents.length && one.honest.length === other.honest.length
+        && one.forged.length === other.forged.length;
 }
 
 function strings(list: unknown): string[] {
@@ -152,10 +169,14 @@ async function read(key: Request, warn: (message: string) => void): Promise<Seen
     }
     try {
         const seen = await hit.json<Partial<Seen>>();
+        if (typeof seen.until !== 'number' || seen.until <= Date.now()) {
+            return NOTHING;
+        }
         return {
             agents: strings(seen.agents),
             honest: strings(seen.honest),
-            spoofed: seen.spoofed === true,
+            forged: strings(seen.forged),
+            until: seen.until,
         };
     } catch {
         return NOTHING;

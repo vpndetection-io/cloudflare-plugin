@@ -306,7 +306,7 @@ async function evaluate(
     try {
         const lookup = await Promise.race([found, late]);
         if (lookup.error === undefined) {
-            await noted;
+            await Promise.race([noted, late]);
         }
         return lookup;
     } finally {

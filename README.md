@@ -88,7 +88,7 @@ The Worker deletes any copy of the header that a visitor sends, on an allowed pa
 - **`hosting` can stop your payment provider.** Its webhooks come from a server, so name their folder in `ALLOW_PATHS`, such as `/webhooks/`.
 - **`hosting` can stop AI crawlers.** Google, Bing, Apple and DuckDuckGo publish their crawlers' addresses, and the Worker lets those by whatever they matched. Any other crawler passes when its owner vouches for the address, which only an answer with the `bot` object says. If your key's answers have `is_hosting` and no `bot`, [nobody looked](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#a-missing-field-is-not-false).
 
-For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged. Past those four, a `User-Agent` that says Googlebot, Bingbot, Applebot or DuckDuckBot is refused from any address their owners don't publish. So is one that hides its crawler's name after 1,024 other characters.
+For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged. Past those four, a `User-Agent` that says Googlebot, Bingbot, Applebot or DuckDuckBot is refused from any address their owners don't publish. So is one that names any crawler after its first 1,024 characters, whatever it says before.
 
 ## Settings
 
