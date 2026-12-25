@@ -537,6 +537,47 @@ describe('signals', () => {
         assert.equal((await claims(turned)).response.status, 403, 'the later verdict stands');
     });
 
+    test('a crawler\'s name is seen where the API stops reading the agent, and one before it keeps its verdict', async () => {
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed' });
+        const claims = async (agent, ip = CLEAN) => (await visit(mf, ip, '/', { headers: { 'User-Agent': agent } })).response.status;
+        const near = `x-bot ${'x'.repeat(1015 - 6)}robot/1.0 (${'y'.repeat(200)})`;
+        assert.equal(await claims(near), 200, 'a name that ends before the cut');
+        for (const [name, before] of [['GPTBot', 5], ['GPTBot', 4], ['+http://a.example', 3]]) {
+            const cut = `x-bot ${'x'.repeat(1024 - 6 - before)}${name}`;
+            assert.equal(await claims(cut), 403, `${before} characters of ${name} before the cut`);
+        }
+        // Another operator's bot, vouched for there, so nothing but the API's own verdict refuses this one.
+        assert.equal(await claims(`Googlebot/2.1 ${'x'.repeat(1100)} bot`, '66.249.66.2'), 403);
+    });
+
+    test('a forged crawler\'s address stays known for as long as the SDK withholds its agents', async () => {
+        // Another copy's record, over a moment after this copy has met the same four agents and gained nothing by them.
+        const tagOf = (agent) => createHash('sha256').update(agent).digest('hex').slice(0, 16);
+        const agents = [1, 2, 3, 4].map((i) => `GPTBot/1.${i}`);
+        const tags = agents.map(tagOf);
+        const until = Date.now() + 5_000;
+        const record = JSON.stringify({ agents: tags, honest: [], forged: tags, until: until });
+        const prelude = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async (key) => { if (key.url.includes('/__agents/')) { console.log('record written'); } },
+        } } });`;
+        stub = freshStub();
+        const written = [];
+        const mf = await worker({ BLOCK: 'spoofed' }, {
+            prelude: prelude, handleStructuredLogs: ({ message }) => message === 'record written' && written.push(message),
+        });
+        const claims = (agent) => visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } });
+        for (const agent of agents) {
+            assert.equal((await claims(agent)).response.status, 403);
+        }
+        assert.ok(Date.now() < until, 'the four came while the record held');
+        await new Promise((resolve) => setTimeout(resolve, until - Date.now() + 100));
+        assert.equal((await claims('ClaudeBot/1.0')).response.status, 403);
+        assert.equal((await claims(agents[0])).response.status, 403);
+        assert.deepEqual(written, [], 'and a record that is over isn\'t started again');
+    });
+
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
         stub = freshStub();
         const mf = await worker({ BLOCK: 'hosting,spoofed' });

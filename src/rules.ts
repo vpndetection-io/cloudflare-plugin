@@ -22,6 +22,8 @@ export interface Claim {
     spoofedBefore: boolean;
     /** Whether an address that nothing vouches for is reason enough to call the claim forged, where its agent wasn't sent. */
     doubted?: boolean;
+    /** Whether the agent names a crawler past the part the API judged, which a verdict that isn't spoofed doesn't clear. */
+    hidden?: boolean;
 }
 
 // Read off the answer as served: the SDK names a member only once it is re-pinned to a spec that has it.
@@ -85,7 +87,7 @@ export function judge(
 
 // Whether the crawler claimed is one this address does not bear out. A verdict comes with a full answer; a
 // bogon is answered locally, with none. A vouched-for address never inherits an earlier one, and a `doubted` claim that
-// wasn't sent is believed of no address that is `doubtful`.
+// wasn't sent, or a `hidden` one that was, is believed of no address that is `doubtful`.
 function spoofed(
     result: Result, claim: Claim | undefined, vouched: boolean, doubtful: () => boolean, warn: (message: string) => void,
 ): boolean {
@@ -99,7 +101,7 @@ function spoofed(
         warn('BLOCK names spoofed, which your plan does not answer (user_agent), so it never matches');
         return false;
     }
-    return result.userAgent.verdict === 'spoofed';
+    return result.userAgent.verdict === 'spoofed' || (claim.hidden === true && doubtful() && !vouched);
 }
 
 // Many addresses of iCloud Private Relay and company gateways are on hosting networks or seen in proxy pools as well, so

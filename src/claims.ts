@@ -12,6 +12,9 @@ const AGENTS_TTL_S = 3600;
 // The SDK's core reads this much of an agent, and sends none that names its crawler only past it.
 const AGENT_BYTES = 1024;
 
+// Longer than any name the SDK knows a crawler by.
+const NAME_BYTES = 64;
+
 // The crawlers whose owners publish every address they come from, as isSearchCrawler reads them.
 const PUBLISHED = /googlebot|bingbot|applebot|duckduckbot/i;
 
@@ -20,6 +23,23 @@ const BINGBOT_PAGE = /https?:\/\/www\.bing\.com\/bingbot\.htm(?![\w/])/gi;
 
 function namesPublished(agent: string): boolean {
     return PUBLISHED.test(agent.replace(BINGBOT_PAGE, ''));
+}
+
+// Whether a crawler's name ends past what the core reads, one that the cut falls inside of included.
+function namesCrawlerPast(bytes: Uint8Array): boolean {
+    const names = (from: number, to?: number): boolean => namesCrawler(new TextDecoder().decode(bytes.subarray(from, to)));
+    if (bytes.length <= AGENT_BYTES) {
+        return false;
+    }
+    if (names(AGENT_BYTES)) {
+        return true;
+    }
+    for (let from = AGENT_BYTES - NAME_BYTES; from < AGENT_BYTES; from++) {
+        if (names(from, AGENT_BYTES + NAME_BYTES) && !names(from, AGENT_BYTES)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // How many addresses a copy of the Worker remembers itself.
@@ -58,7 +78,8 @@ const NOTHING: Seen = { agents: [], honest: [], forged: [], until: 0 };
  * Only a crawler's agent rides a lookup, and one address is looked up with at most
  * {@link MAX_AGENTS_PER_ADDRESS} of them for `ttlS` seconds, an hour at least. Past that, a claim is judged
  * spoofed where one of the address's earlier ones was, or where it names a crawler that would come from a
- * published address. An agent that names its crawler past what the core reads is never sent.
+ * published address. An agent that names its crawler only past what the core reads is never sent, and one that names
+ * another there is judged by more than its verdict.
  */
 export function crawlerClaims(
     apiKey: string, baseUrl: string, ttlS: number, warn: (message: string) => void,
@@ -70,10 +91,11 @@ export function crawlerClaims(
         return new Request(`${baseUrl}/__agents/${encodeURIComponent(ip)}?k=${keyTag}`);
     };
     // Beside the cache, which can lose a record, and where two answers at once would write over each other's.
-    const memory = new Map<string, Seen>();
+    // Each is held as long as this copy's core counts the address's agents, which can outlast the record.
+    const memory = new Map<string, { seen: Seen; heldUntil: number }>();
     const recall = (ip: string, stored: Seen | undefined): Seen => {
-        const own = memory.get(ip) ?? NOTHING;
-        const live = [own.until > Date.now() ? own : NOTHING, stored ?? NOTHING];
+        const own = memory.get(ip);
+        const live = [own !== undefined && own.heldUntil > Date.now() ? own.seen : NOTHING, stored ?? NOTHING];
         const forged = [...new Set(live.flatMap((seen) => seen.forged))];
         return {
             agents: [...new Set(live.flatMap((seen) => seen.agents))],
@@ -87,27 +109,28 @@ export function crawlerClaims(
             if (userAgent === undefined || !namesCrawler(userAgent)) {
                 return {};
             }
-            const doubted = namesPublished(userAgent);
-            // The core sends the head alone, so a crawler that only the rest names would be judged by another name.
             const bytes = new TextEncoder().encode(userAgent);
             const head = new TextDecoder().decode(bytes.subarray(0, AGENT_BYTES));
-            const rest = new TextDecoder().decode(bytes.subarray(AGENT_BYTES));
-            if (!namesCrawler(head) || namesCrawler(rest) || (doubted && !namesPublished(head))) {
+            if (!namesCrawler(head)) {
                 return { claim: { sent: false, spoofedBefore: false, doubted: true } };
             }
+            // The API judges the head alone, so its verdict says nothing of a crawler named past it.
+            const hidden = namesCrawlerPast(bytes) || (namesPublished(userAgent) && !namesPublished(head));
+            const claim = { doubted: hidden || namesPublished(userAgent), hidden: hidden };
             if (ip === undefined) {
-                return { agent: userAgent, claim: { sent: true, spoofedBefore: false, doubted: doubted } };
+                return { agent: userAgent, claim: { ...claim, sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
             const seen = recall(ip, await read(await keyOf(ip), warn));
+            const spoofedBefore = seen.forged.length > 0;
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
-                return { agent: userAgent, tag: tag, claim: { sent: true, spoofedBefore: seen.forged.length > 0, doubted: doubted } };
+                return { agent: userAgent, tag: tag, claim: { ...claim, sent: true, spoofedBefore: spoofedBefore } };
             }
-            return { claim: { sent: false, spoofedBefore: seen.forged.length > 0, doubted: doubted } };
+            return { claim: { ...claim, sent: false, spoofedBefore: spoofedBefore } };
         },
         withheld: async (ip, planned, claim) => {
             const seen = ip === undefined ? NOTHING : recall(ip, await read(await keyOf(ip), warn));
-            if (planned.tag !== undefined && seen.honest.includes(planned.tag)) {
+            if (planned.tag !== undefined && seen.honest.includes(planned.tag) && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }
             return { ...claim, sent: false, spoofedBefore: seen.forged.length > 0 };
@@ -127,19 +150,23 @@ export function crawlerClaims(
                 forged: forged,
                 until: seen.until,
             };
+            const now = Date.now();
+            const own = memory.get(ip);
+            let heldUntil = own !== undefined && own.heldUntil > now ? own.heldUntil : now + keptS * 1000;
             if (!same(next, seen)) {
-                next.until = Date.now() + keptS * 1000;
+                next.until = heldUntil = now + keptS * 1000;
             }
-            if (memory.size >= REMEMBERED && !memory.has(ip)) {
+            if (memory.size >= REMEMBERED && own === undefined) {
                 memory.clear();
             }
-            memory.set(ip, next);
-            // One the cache could not read is never written over, and one it holds already is left as it is.
-            if (stored === undefined || same(next, stored)) {
+            memory.set(ip, { seen: next, heldUntil: heldUntil });
+            // One the cache could not read is never written over, one it holds already is left as it is, and one that is over
+            // stays over: what this copy alone still holds is no other's to start again from.
+            if (stored === undefined || same(next, stored) || next.until <= now) {
                 return;
             }
             await caches.default.put(key, new Response(JSON.stringify(next), {
-                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - Date.now()) / 1000)}` },
+                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - now) / 1000)}` },
             }));
         },
     };
