@@ -160,16 +160,17 @@ class Failures {
     }
 }
 
-// The lookups on their way that carry a crawler's agent, by address.
+// The lookups on their way that carry a crawler's agent, by address, each with when it is over at the latest: one whose
+// request Cloudflare ended never settles.
 class Flights {
-    readonly #aloft = new Map<string, Set<Promise<unknown>>>();
+    readonly #aloft = new Map<string, Map<Promise<unknown>, number>>();
 
-    add(ip: string | undefined, asked: Promise<unknown>): void {
+    add(ip: string | undefined, asked: Promise<unknown>, timeoutMs: number): void {
         if (ip === undefined) {
             return;
         }
-        const aloft = this.#aloft.get(ip) ?? new Set();
-        this.#aloft.set(ip, aloft.add(asked));
+        const aloft = this.#aloft.get(ip) ?? new Map<Promise<unknown>, number>();
+        this.#aloft.set(ip, aloft.set(asked, Date.now() + timeoutMs + 500));
         const land = (): void => {
             aloft.delete(asked);
             if (aloft.size === 0 && this.#aloft.get(ip) === aloft) {
@@ -179,10 +180,11 @@ class Flights {
         asked.then(land, land);
     }
 
-    /** Waits for an address's, each another request's and so waited for no longer than `ms`. */
+    /** Waits for an address's, each another request's, for `ms` at most. */
     async landed(ip: string | undefined, ms: number): Promise<void> {
-        const aloft = ip === undefined ? undefined : this.#aloft.get(ip);
-        if (aloft === undefined) {
+        const aloft = [...(ip === undefined ? undefined : this.#aloft.get(ip)) ?? []]
+            .filter(([, over]) => over > Date.now()).map(([asked]) => asked);
+        if (aloft.length === 0 || ms <= 0) {
             return;
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -253,6 +255,7 @@ async function classify(
     if (claims === undefined) {
         return { lookup: await evaluate(core, request, settings.timeoutMs) };
     }
+    const by = Date.now() + settings.timeoutMs;
     const planned = await claims.plan(ip, userAgent(request));
     if (planned.agent !== undefined) {
         sentAgents.set(request, planned.agent);
@@ -269,16 +272,16 @@ async function classify(
         }
     });
     if (planned.agent !== undefined) {
-        runtime.flights.add(ip, asked);
+        runtime.flights.add(ip, asked, settings.timeoutMs);
     }
     const lookup = await asked;
-    if (lookup.agentWithheld !== true || planned.claim?.sent !== true) {
+    if (lookup.error !== undefined || lookup.agentWithheld !== true || planned.claim?.sent !== true) {
         return planned.claim === undefined ? { lookup: lookup } : { lookup: lookup, claim: planned.claim };
     }
     // The core counts an agent before its lookup and the record after, so many at once, or some that failed, leave it
     // withholding one the record has room for. The others' verdicts, on their way until now, say what this one is.
-    await runtime.flights.landed(ip, settings.timeoutMs);
-    return { lookup: lookup, claim: await claims.withheld(ip, planned.claim) };
+    await runtime.flights.landed(ip, by - Date.now());
+    return { lookup: lookup, claim: await claims.withheld(ip, planned, planned.claim) };
 }
 
 /**

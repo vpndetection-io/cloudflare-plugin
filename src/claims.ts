@@ -12,8 +12,14 @@ const AGENTS_TTL_S = 3600;
 // The SDK's core reads this much of an agent, and sends none that names its crawler only past it.
 const AGENT_BYTES = 1024;
 
-// The crawlers whose owners publish every address they come from, as isSearchCrawler reads them.
+// The crawlers whose owners publish every address they come from, as isSearchCrawler reads them. A link to a page about one
+// is no claim to be it: Microsoft's own AdIdxBot links to bingbot.htm.
 const PUBLISHED = /googlebot|bingbot|applebot|duckduckbot/i;
+const LINK = /https?:\/\/[^\s;)]+/gi;
+
+function namesPublished(agent: string): boolean {
+    return PUBLISHED.test(agent.replace(LINK, ''));
+}
 
 // How many addresses a copy of the Worker remembers itself.
 const REMEMBERED = 1000;
@@ -33,15 +39,17 @@ export interface Claims {
     plan(ip: string | undefined, userAgent: string | undefined): Promise<Planned>;
     note(ip: string | undefined, planned: Planned, verdict: string | undefined): Promise<void>;
     /** What a claim comes to when the SDK withheld the agent that its lookup was to carry. */
-    withheld(ip: string | undefined, claim: Claim): Promise<Claim>;
+    withheld(ip: string | undefined, planned: Planned, claim: Claim): Promise<Claim>;
 }
 
 interface Seen {
     agents: string[];
+    /** Those of `agents` that the API judged to be no forgery. */
+    honest: string[];
     spoofed: boolean;
 }
 
-const NOTHING: Seen = { agents: [], spoofed: false };
+const NOTHING: Seen = { agents: [], honest: [], spoofed: false };
 
 /**
  * Only a crawler's agent rides a lookup, and one address is looked up with at most
@@ -67,6 +75,7 @@ export function crawlerClaims(
         }
         return {
             agents: [...new Set([...own.seen.agents, ...(stored?.agents ?? [])])],
+            honest: [...new Set([...own.seen.honest, ...(stored?.honest ?? [])])],
             spoofed: own.seen.spoofed || stored?.spoofed === true,
         };
     };
@@ -75,11 +84,11 @@ export function crawlerClaims(
             if (userAgent === undefined || !namesCrawler(userAgent)) {
                 return {};
             }
-            const head = new TextEncoder().encode(userAgent).subarray(0, AGENT_BYTES);
-            if (!namesCrawler(new TextDecoder().decode(head))) {
+            const head = new TextDecoder().decode(new TextEncoder().encode(userAgent).subarray(0, AGENT_BYTES));
+            if (!namesCrawler(head) || (namesPublished(userAgent) && !namesPublished(head))) {
                 return { claim: { sent: false, spoofedBefore: false, doubted: true } };
             }
-            const doubted = PUBLISHED.test(userAgent);
+            const doubted = namesPublished(userAgent);
             if (ip === undefined) {
                 return { agent: userAgent, claim: { sent: true, spoofedBefore: false, doubted: doubted } };
             }
@@ -90,8 +99,11 @@ export function crawlerClaims(
             }
             return { claim: { sent: false, spoofedBefore: seen.spoofed, doubted: doubted } };
         },
-        withheld: async (ip, claim) => {
+        withheld: async (ip, planned, claim) => {
             const seen = ip === undefined ? NOTHING : recall(ip, await read(await keyOf(ip), warn));
+            if (planned.tag !== undefined && seen.honest.includes(planned.tag)) {
+                return { sent: false, spoofedBefore: false };
+            }
             return { ...claim, sent: false, spoofedBefore: seen.spoofed };
         },
         note: async (ip, planned, verdict) => {
@@ -101,18 +113,18 @@ export function crawlerClaims(
             const key = await keyOf(ip);
             const stored = await read(key, warn);
             const seen = recall(ip, stored);
-            const known = seen.agents.includes(planned.tag);
-            const spoofed = seen.spoofed || verdict === 'spoofed';
-            if (known && spoofed === seen.spoofed) {
-                return;
-            }
-            const agents = known ? seen.agents : [...seen.agents, planned.tag];
-            const next: Seen = { agents: agents, spoofed: spoofed };
+            const next: Seen = {
+                agents: [...new Set([...seen.agents, planned.tag])],
+                honest: verdict === undefined || verdict === 'spoofed' ? seen.honest : [...new Set([...seen.honest, planned.tag])],
+                spoofed: seen.spoofed || verdict === 'spoofed',
+            };
             if (memory.size >= REMEMBERED && !memory.has(ip)) {
                 memory.clear();
             }
             memory.set(ip, { until: Date.now() + keptS * 1000, seen: next });
-            if (stored === undefined) {
+            // One the cache could not read is never written over, and one it holds already is left as it is.
+            if (stored === undefined || (stored.spoofed === next.spoofed && stored.agents.length === next.agents.length
+                && stored.honest.length === next.honest.length)) {
                 return;
             }
             await caches.default.put(key, new Response(JSON.stringify(next), {
@@ -120,6 +132,10 @@ export function crawlerClaims(
             }));
         },
     };
+}
+
+function strings(list: unknown): string[] {
+    return Array.isArray(list) ? list.filter((one) => typeof one === 'string') : [];
 }
 
 // Undefined when the cache failed, which says nothing of the address: a record is never written over one unread.
@@ -137,7 +153,8 @@ async function read(key: Request, warn: (message: string) => void): Promise<Seen
     try {
         const seen = await hit.json<Partial<Seen>>();
         return {
-            agents: Array.isArray(seen.agents) ? seen.agents.filter((a) => typeof a === 'string') : [],
+            agents: strings(seen.agents),
+            honest: strings(seen.honest),
             spoofed: seen.spoofed === true,
         };
     } catch {

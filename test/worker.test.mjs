@@ -464,6 +464,8 @@ describe('signals', () => {
         const padded = { 'User-Agent': `${'x'.repeat(1100)} ${GOOGLEBOT}` };
         assert.equal((await visit(mf, '81.2.69.143', '/', { headers: padded })).response.status, 403);
         assert.equal((await visit(mf, CRAWLER, '/', { headers: padded })).response.status, 200, 'vouched for');
+        const behind = { 'User-Agent': `x-bot ${'x'.repeat(1100)} ${GOOGLEBOT}` };
+        assert.equal((await visit(mf, '81.2.69.143', '/', { headers: behind })).response.status, 403, 'behind another name');
         assert.equal((await visit(mf, '45.33.32.156', '/', { headers: padded })).response.status, 200, 'a plan with no verdict');
     });
 
@@ -486,6 +488,8 @@ describe('signals', () => {
             assert.equal((await claims(`${name}-monitor-bot`)).response.status, 200, name);
         }
         assert.equal((await claims(GOOGLEBOT)).response.status, 403);
+        const ads = 'Mozilla/5.0 (compatible; adidxbot/2.0; +http://www.bing.com/bingbot.htm)';
+        assert.equal((await claims(ads)).response.status, 200, 'a link to Bingbot\'s page');
         assert.equal((await visit(mf, CRAWLER, '/', { headers: { 'User-Agent': GOOGLEBOT } })).response.status, 200);
     });
 

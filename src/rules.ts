@@ -47,9 +47,10 @@ export function judge(
     }
     const bot = botAnswer.safeParse(result.raw);
     const vouched = bot.success && bot.data.bot?.verified === true;
-    const published = lookup.ip !== undefined && isSearchCrawler(lookup.ip);
+    // Read only where it decides something, since the search engines' lists are long.
+    const published = (): boolean => lookup.ip !== undefined && isSearchCrawler(lookup.ip);
     // The plans that answer `bot` are those with a verdict on an agent, so on any other a claim that wasn't sent stays unknown.
-    const doubtful = bot.success && (bot.data.bot ?? undefined) !== undefined && !published;
+    const doubtful = (): boolean => bot.success && (bot.data.bot ?? undefined) !== undefined && !published();
     const signals: string[] = [];
     for (const signal of settings.block) {
         if (signal === 'spoofed') {
@@ -73,7 +74,7 @@ export function judge(
         }
     }
     const verified = vouched || result.userAgent?.verdict === 'verified';
-    if (signals.length > 0 && (verified || published)) {
+    if (signals.length > 0 && (verified || published())) {
         const left = signals.filter((signal) => signal === 'spoofed');
         return left.length > 0
             ? { matched: true, signals: left }
@@ -86,13 +87,13 @@ export function judge(
 // bogon is answered locally, with none. A vouched-for address never inherits an earlier one, and a `doubted` claim that
 // wasn't sent is believed of no address that is `doubtful`.
 function spoofed(
-    result: Result, claim: Claim | undefined, vouched: boolean, doubtful: boolean, warn: (message: string) => void,
+    result: Result, claim: Claim | undefined, vouched: boolean, doubtful: () => boolean, warn: (message: string) => void,
 ): boolean {
     if (claim === undefined || result.isBogon === true) {
         return false;
     }
     if (!claim.sent) {
-        return (claim.spoofedBefore || (claim.doubted === true && doubtful)) && !vouched;
+        return (claim.spoofedBefore || (claim.doubted === true && doubtful())) && !vouched;
     }
     if (result.userAgent === undefined) {
         warn('BLOCK names spoofed, which your plan does not answer (user_agent), so it never matches');
