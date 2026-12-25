@@ -31,7 +31,7 @@ Plenty of people read a site through a VPN and mean nothing by it. With `ACTION`
 2. Under [Settings](#settings), put the widget's site key in `TURNSTILE_SITE_KEY` and its secret key in the secret `TURNSTILE_SECRET_KEY`.
 3. Set `ACTION` to `challenge` last. While either key is missing, the Worker checks nobody.
 
-Only a page load can show the check. An API call or a form sent before it gets a `403`, so a phone app that shares the domain needs its paths in `ALLOW_PATHS`. The pass also ends at the hostname. If your pages load images from `static.example.com` and that is on a route too, give it a route of its own with no Worker.
+Only a page load can show the check. An API call or a form sent before it gets a `403`, so a phone app that shares the domain needs its paths in `ALLOW_PATHS`. A browser's CORS preflight goes to your site unchecked, and the answer comes back without its body. The pass also ends at the hostname. If your pages load images from `static.example.com` and that is on a route too, give it a route of its own with no Worker.
 
 ## Let your site decide
 
@@ -88,7 +88,7 @@ The Worker deletes any copy of the header that a visitor sends, on an allowed pa
 - **`hosting` can stop your payment provider.** Its webhooks come from a server, so name their folder in `ALLOW_PATHS`, such as `/webhooks/`.
 - **`hosting` can stop AI crawlers.** Google, Bing, Apple and DuckDuckGo publish their crawlers' addresses, and the Worker lets those by whatever they matched. Any other crawler passes when its owner vouches for the address, which only an answer with the `bot` object says. If your key's answers have `is_hosting` and no `bot`, [nobody looked](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=cloudflare-plugin#a-missing-field-is-not-false).
 
-For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged.
+For `spoofed` the lookup carries the visitor's `User-Agent`, but only one that names a crawler. Four of those an hour are tried for an address, and after that one more claim is refused if an earlier one was forged. Past those four, a `User-Agent` that says Googlebot, Bingbot, Applebot or DuckDuckBot is refused from any address their owners don't publish. So is one that hides its crawler's name after 1,024 other characters.
 
 ## Settings
 

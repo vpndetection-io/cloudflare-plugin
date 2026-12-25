@@ -27,16 +27,16 @@
     },
     "dependencies": {
         "ip-address": "^10.7.6",
-        "vpndetection": "^6.3.0",
+        "vpndetection": "^6.4.0",
         "zod": "^4.6.7"
     },
     "devDependencies": {
         "@cloudflare/workers-types": "^5.20261119.1",
         "@mslmio/eslint-config": "^2.6.1",
         "eslint": "^10.15.0",
-        "miniflare": "^5.20261210.1",
+        "miniflare": "5.20261216.0",
         "typescript": "^6.0.3",
-        "wrangler": "^4.175.0"
+        "wrangler": "^4.176.0"
     },
     "overrides": {
         "minimatch": "^11.0.9"
