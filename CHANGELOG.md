@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.1 - 2026-12-25
+
+### Fixes
+
+- With `spoofed` in `BLOCK`, refuse each forged crawler of several that arrive at once from one address: past the first four they got in ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d))
+- Refuse a client that says Googlebot, Bingbot, Applebot or DuckDuckBot from an address their owners don't publish, once its address has used its four lookups with a crawler's name. Four harmless names used to let the fifth, a forged Googlebot, in ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d))
+- Refuse a `User-Agent` that hides its crawler's name after 1,024 other characters ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d)), ([`b411daa`](https://github.com/vpndetection-io/cloudflare-plugin/commit/b411daaf9a07152ebce04d1f9eadbbf9cfba55df))
+- Keep an honest bot in when it shares its address with a forged one ([`b411daa`](https://github.com/vpndetection-io/cloudflare-plugin/commit/b411daaf9a07152ebce04d1f9eadbbf9cfba55df))
+- Send your site's answer to a CORS preflight back without its body. With `ACTION` on `challenge` a preflight isn't checked, and a visitor who writes one could read a page ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d))
+- Drop a visitor's own `X-VPNDetection` header however it's spelled, as in `X~VPNDetection`, which lighttpd reads as the same name ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d))
+- Build with `vpndetection` 6.4.0 and wrangler 4.176.0 ([`4ef643c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/4ef643c2b8d220c78660a2d7c518b66d6c25d49d))
+
 ## 1.5.0 - 2026-12-24
 
 ### Features
