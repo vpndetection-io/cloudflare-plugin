@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.2 - 2026-12-25
+
+### Fixes
+
+- With `spoofed` in `BLOCK`, see a crawler's name that a client hides inside a link, as in `http://x,Googlebot/2.1` ([`db8b0df`](https://github.com/vpndetection-io/cloudflare-plugin/commit/db8b0df464a247519f4351d66d1d4de645a6a0c0))
+- See any crawler named after the first 1,024 characters of a `User-Agent`, whatever name comes first, and one that starts just before them ([`db8b0df`](https://github.com/vpndetection-io/cloudflare-plugin/commit/db8b0df464a247519f4351d66d1d4de645a6a0c0)), ([`b5c953a`](https://github.com/vpndetection-io/cloudflare-plugin/commit/b5c953a27c04edc8a05009feb3864584f1dfcc20))
+- Stop counting a forged crawler against every new bot on its address for as long as another bot keeps visiting from there. It ends an hour after the last new one ([`db8b0df`](https://github.com/vpndetection-io/cloudflare-plugin/commit/db8b0df464a247519f4351d66d1d4de645a6a0c0)), ([`b5c953a`](https://github.com/vpndetection-io/cloudflare-plugin/commit/b5c953a27c04edc8a05009feb3864584f1dfcc20))
+- Refuse an agent the API first passed and later found forged ([`db8b0df`](https://github.com/vpndetection-io/cloudflare-plugin/commit/db8b0df464a247519f4351d66d1d4de645a6a0c0))
+- Wait no longer than `TIMEOUT_MS` when Cloudflare's own cache doesn't answer: a crawler's request was held open ([`db8b0df`](https://github.com/vpndetection-io/cloudflare-plugin/commit/db8b0df464a247519f4351d66d1d4de645a6a0c0))
+
 ## 1.5.1 - 2026-12-25
 
 ### Fixes
