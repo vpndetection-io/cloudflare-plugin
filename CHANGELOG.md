@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.3 - 2026-12-26
+
+### Fixes
+
+- With `spoofed` in `BLOCK`, go on refusing a forged crawler's address for an hour past its last visit. After the first hour a new forged name got in ([`2e7f9f8`](https://github.com/vpndetection-io/cloudflare-plugin/commit/2e7f9f854823cd66cecd02c38da9c51a0ee395b1)), ([`290441b`](https://github.com/vpndetection-io/cloudflare-plugin/commit/290441b308dd18edcbe271192e5399fd0fcd3b05))
+- Refuse an agent that another copy of the Worker has found forged since this one passed it ([`290441b`](https://github.com/vpndetection-io/cloudflare-plugin/commit/290441b308dd18edcbe271192e5399fd0fcd3b05))
+- Wait no longer than `TIMEOUT_MS` when Cloudflare's own cache doesn't answer a read either ([`290441b`](https://github.com/vpndetection-io/cloudflare-plugin/commit/290441b308dd18edcbe271192e5399fd0fcd3b05))
+
 ## 1.5.2 - 2026-12-25
 
 ### Fixes
