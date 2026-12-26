@@ -91,11 +91,11 @@ export function crawlerClaims(
         return new Request(`${baseUrl}/__agents/${encodeURIComponent(ip)}?k=${keyTag}`);
     };
     // Beside the cache, which can lose a record, and where two answers at once would write over each other's.
-    // Each is held as long as this copy's core counts the address's agents, which can outlast the record.
-    const memory = new Map<string, { seen: Seen; heldUntil: number }>();
+    const memory = new Map<string, Seen>();
+    const judged = verdicts(keptS * 1000);
     const recall = (ip: string, stored: Seen | undefined): Seen => {
-        const own = memory.get(ip);
-        const live = [own !== undefined && own.heldUntil > Date.now() ? own.seen : NOTHING, stored ?? NOTHING];
+        const own = memory.get(ip) ?? NOTHING;
+        const live = [own.until > Date.now() ? own : NOTHING, stored ?? NOTHING];
         const forged = [...new Set(live.flatMap((seen) => seen.forged))];
         return {
             agents: [...new Set(live.flatMap((seen) => seen.agents))],
@@ -130,10 +130,14 @@ export function crawlerClaims(
         },
         withheld: async (ip, planned, claim) => {
             const seen = ip === undefined ? NOTHING : recall(ip, await read(await keyOf(ip), warn));
-            if (planned.tag !== undefined && seen.honest.includes(planned.tag) && claim.hidden !== true) {
+            const own = ip === undefined ? new Map<string, Judged>() : judged.of(ip);
+            const isHonest = planned.tag !== undefined
+                && (seen.honest.includes(planned.tag) || own.get(planned.tag)?.forged === false);
+            if (isHonest && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }
-            return { ...claim, sent: false, spoofedBefore: seen.forged.length > 0 };
+            const spoofedBefore = seen.forged.length > 0 || [...own.values()].some((one) => one.forged);
+            return { ...claim, sent: false, spoofedBefore: spoofedBefore };
         },
         note: async (ip, planned, verdict) => {
             if (ip === undefined || planned.tag === undefined) {
@@ -150,24 +154,53 @@ export function crawlerClaims(
                 forged: forged,
                 until: seen.until,
             };
-            const now = Date.now();
-            const own = memory.get(ip);
-            let heldUntil = own !== undefined && own.heldUntil > now ? own.heldUntil : now + keptS * 1000;
             if (!same(next, seen)) {
-                next.until = heldUntil = now + keptS * 1000;
+                next.until = Date.now() + keptS * 1000;
             }
-            if (memory.size >= REMEMBERED && own === undefined) {
+            if (memory.size >= REMEMBERED && !memory.has(ip)) {
                 memory.clear();
             }
-            memory.set(ip, { seen: next, heldUntil: heldUntil });
-            // One the cache could not read is never written over, one it holds already is left as it is, and one that is over
-            // stays over: what this copy alone still holds is no other's to start again from.
-            if (stored === undefined || same(next, stored) || next.until <= now) {
+            memory.set(ip, next);
+            if (verdict !== undefined) {
+                judged.note(ip, planned.tag, forged.includes(planned.tag));
+            }
+            // One the cache could not read is never written over, and one it holds already is left as it is.
+            if (stored === undefined || same(next, stored)) {
                 return;
             }
             await caches.default.put(key, new Response(JSON.stringify(next), {
-                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - now) / 1000)}` },
+                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - Date.now()) / 1000)}` },
             }));
+        },
+    };
+}
+
+interface Judged {
+    forged: boolean;
+    until: number;
+}
+
+/**
+ * What the API made of each agent this copy of the Worker looked an address up with, for `lifeMs` past its last answer.
+ * The copy's core can withhold the address's agents that long, which outlasts the record: its hour starts whenever it
+ * first counts one.
+ */
+function verdicts(lifeMs: number): {
+    of(ip: string): Map<string, Judged>;
+    note(ip: string, tag: string, forged: boolean): void;
+} {
+    const known = new Map<string, Map<string, Judged>>();
+    const live = (ip: string): Map<string, Judged> => {
+        const now = Date.now();
+        return new Map([...known.get(ip) ?? []].filter(([, one]) => one.until > now));
+    };
+    return {
+        of: live,
+        note: (ip, tag, forged) => {
+            if (known.size >= REMEMBERED && !known.has(ip)) {
+                known.clear();
+            }
+            known.set(ip, live(ip).set(tag, { forged: forged, until: Date.now() + lifeMs }));
         },
     };
 }

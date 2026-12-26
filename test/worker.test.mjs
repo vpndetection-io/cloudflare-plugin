@@ -560,13 +560,10 @@ describe('signals', () => {
         const record = JSON.stringify({ agents: tags, honest: [], forged: tags, until: until });
         const prelude = `Object.defineProperty(globalThis, 'caches', { value: { default: {
             match: async (key) => key.url.includes('/__agents/') ? new Response('${record}') : undefined,
-            put: async (key) => { if (key.url.includes('/__agents/')) { console.log('record written'); } },
+            put: async () => {},
         } } });`;
         stub = freshStub();
-        const written = [];
-        const mf = await worker({ BLOCK: 'spoofed' }, {
-            prelude: prelude, handleStructuredLogs: ({ message }) => message === 'record written' && written.push(message),
-        });
+        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: prelude });
         const claims = (agent) => visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } });
         for (const agent of agents) {
             assert.equal((await claims(agent)).response.status, 403);
@@ -575,7 +572,30 @@ describe('signals', () => {
         await new Promise((resolve) => setTimeout(resolve, until - Date.now() + 100));
         assert.equal((await claims('ClaudeBot/1.0')).response.status, 403);
         assert.equal((await claims(agents[0])).response.status, 403);
-        assert.deepEqual(written, [], 'and a record that is over isn\'t started again');
+    });
+
+    test('a forged crawler\'s address stays known once the SDK counts its agents afresh', async () => {
+        // The Worker's clock is moved by a header, since the SDK's hour starts again when the four return after it.
+        const prelude = `const now = Date.now, get = Headers.prototype.get;
+            let minutes = 0;
+            Date.now = () => now() + minutes * 60_000;
+            Headers.prototype.get = function (name) {
+                minutes = Number(get.call(this, 'X-Minutes') ?? minutes);
+                return get.call(this, name);
+            };`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: prelude });
+        const claims = async (agent, minutes) => {
+            const headers = { 'User-Agent': agent, 'X-Minutes': String(minutes) };
+            return (await visit(mf, CLEAN, '/', { headers: headers })).response.status;
+        };
+        for (const minutes of [0, 10, 20, 30]) {
+            assert.equal(await claims(`GPTBot/1.${minutes}`, minutes), 403);
+        }
+        for (const minutes of [0, 10, 20, 30]) {
+            assert.equal(await claims(`GPTBot/1.${minutes}`, 61), 403);
+        }
+        assert.equal(await claims('GPTBot/9', 100), 403);
     });
 
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
