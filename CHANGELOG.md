@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.4 - 2026-12-26
+
+### Fixes
+
+- Take vpndetection 6.4.1, which knows eight more crawlers ([`0e6163c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/0e6163c4ace3a1f54027df65c838ed00bf055a0b))
+
 ## 1.5.3 - 2026-12-26
 
 ### Fixes
