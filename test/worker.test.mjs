@@ -574,21 +574,28 @@ describe('signals', () => {
         assert.equal((await claims(agents[0])).response.status, 403);
     });
 
-    test('a forged crawler\'s address stays known once the SDK counts its agents afresh', async () => {
-        // The Worker's clock is moved by a header, since the SDK's hour starts again when the four return after it.
-        const prelude = `const now = Date.now, get = Headers.prototype.get;
+    // A Worker whose clock a visit moves, since the SDK's hour starts again when an address's agents return after it.
+    async function clocked(prelude = '') {
+        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: `const now = Date.now, get = Headers.prototype.get;
             let minutes = 0;
             Date.now = () => now() + minutes * 60_000;
+            Object.defineProperty(globalThis, 'performance', { value: { now: () => Date.now() } });
+            // The SDK's cache keeps the time for the millisecond this timer takes, which a request that ends first never runs.
+            const later = globalThis.setTimeout;
+            globalThis.setTimeout = (run, ms, ...rest) => ms === 1 ? run() : later(run, ms, ...rest);
             Headers.prototype.get = function (name) {
                 minutes = Number(get.call(this, 'X-Minutes') ?? minutes);
                 return get.call(this, name);
-            };`;
-        stub = freshStub();
-        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: prelude });
-        const claims = async (agent, minutes) => {
+            };${prelude}` });
+        return async (agent, minutes) => {
             const headers = { 'User-Agent': agent, 'X-Minutes': String(minutes) };
             return (await visit(mf, CLEAN, '/', { headers: headers })).response.status;
         };
+    }
+
+    test('a forged crawler\'s address stays known once the SDK counts its agents afresh', async () => {
+        stub = freshStub();
+        const claims = await clocked();
         for (const minutes of [0, 10, 20, 30]) {
             assert.equal(await claims(`GPTBot/1.${minutes}`, minutes), 403);
         }
@@ -596,6 +603,35 @@ describe('signals', () => {
             assert.equal(await claims(`GPTBot/1.${minutes}`, 61), 403);
         }
         assert.equal(await claims('GPTBot/9', 100), 403);
+    });
+
+    test('a forged crawler that keeps coming is remembered though its address\'s record starts again', async () => {
+        stub = freshStub();
+        const claims = await clocked();
+        assert.equal(await claims('GPTBot/1', 0), 403);
+        assert.equal(await claims('GPTBot/1', 59), 403);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
+        }
+        assert.equal(await claims('e-monitor-bot', 63), 403);
+    });
+
+    test('an agent another copy has found forged since is refused where this one had passed it', async () => {
+        const turned = 'price-watch-bot/1.0';
+        const tag = createHash('sha256').update(turned).digest('hex').slice(0, 16);
+        const until = Date.now() + 24 * 3_600_000;
+        const record = JSON.stringify({ agents: [tag], honest: [], forged: [tag], until: until });
+        stub = freshStub();
+        const claims = await clocked(`Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => minutes >= 70 && key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async () => {},
+        } } });`);
+        assert.equal(await claims(turned, 0), 200);
+        assert.equal(await claims(turned, 59), 200);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
+        }
+        assert.equal(await claims(turned, 70), 403);
     });
 
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
@@ -936,6 +972,20 @@ describe('caching', () => {
         const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '3000' }, { prelude: stalled });
         const forged = await Promise.race([
             visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } }),
+            new Promise((resolve) => setTimeout(() => resolve(undefined), 15_000)),
+        ]);
+        assert.equal(forged?.response.status, 403);
+    });
+
+    test('a crawler record that is never read holds no visitor past the time limit', async () => {
+        const stalled = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: (key) => key.url.includes('/__agents/') ? new Promise(() => {}) : Promise.resolve(undefined),
+            put: async () => {},
+        } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '6000' }, { prelude: stalled });
+        const forged = await Promise.race([
+            visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } }).catch(() => undefined),
             new Promise((resolve) => setTimeout(() => resolve(undefined), 15_000)),
         ]);
         assert.equal(forged?.response.status, 403);

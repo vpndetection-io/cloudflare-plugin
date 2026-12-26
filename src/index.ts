@@ -232,7 +232,7 @@ function runtimeFor(env: Env): Runtime {
             allowBots: spoofed, onMissingField: 'ignore',
         }, clientIp, (request) => sentAgents.get(request));
         const claims = spoofed
-            ? crawlerClaims(settings.apiKey, settings.baseUrl ?? DEFAULT_BASE_URL, settings.cacheTtl, warn)
+            ? crawlerClaims(settings.apiKey, settings.baseUrl ?? DEFAULT_BASE_URL, settings.cacheTtl, settings.timeoutMs / 4, warn)
             : undefined;
         runtime = {
             ok: true, settings: settings, client: client, core: core, failures: new Failures(),
@@ -270,7 +270,7 @@ async function classify(
         } catch (err) {
             warn(`could not keep the agents an address was looked up with: ${String(err)}`);
         }
-    });
+    }, by - Date.now());
     if (planned.agent !== undefined) {
         runtime.flights.add(ip, asked, settings.timeoutMs);
     }
@@ -281,16 +281,16 @@ async function classify(
     // The core counts an agent before its lookup and the record after, so many at once, or some that failed, leave it
     // withholding one the record has room for. The others' verdicts, on their way until now, say what this one is.
     await runtime.flights.landed(ip, by - Date.now());
-    return { lookup: lookup, claim: await claims.withheld(ip, planned, planned.claim) };
+    return { lookup: lookup, claim: await claims.withheld(ip, planned, planned.claim, by - Date.now()) };
 }
 
 /**
  * Classify the visitor. Another request can await the lookup this one starts, so it runs to its end, `answered`
- * included, though this visitor goes away, and the wait for it is bounded here too.
+ * included, though this visitor goes away, and the wait for it is bounded here too, by what is `leftMs` of the visitor's time.
  */
 async function evaluate(
     core: Core<Request>, request: Request, timeoutMs: number,
-    answered: (lookup: Lookup) => Promise<void> = () => Promise.resolve(),
+    answered: (lookup: Lookup) => Promise<void> = () => Promise.resolve(), leftMs = timeoutMs,
 ): Promise<Lookup> {
     const found = core.evaluate(request).then((lookup) => lookup ?? { blocked: false });
     const noted = found.then(answered);
@@ -301,7 +301,7 @@ async function evaluate(
             ip: clientIp(request),
             error: new VPNDetectionError('network', `no answer within ${timeoutMs}ms`),
             blocked: false,
-        }), timeoutMs + 250);
+        }), leftMs + 250);
     });
     try {
         const lookup = await Promise.race([found, late]);

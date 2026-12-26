@@ -42,6 +42,9 @@ function namesCrawlerPast(bytes: Uint8Array): boolean {
     return false;
 }
 
+// What a record's read gets even where the visitor's time is up.
+const LEAST_WAIT_MS = 50;
+
 // How many addresses a copy of the Worker remembers itself.
 const REMEMBERED = 1000;
 
@@ -60,7 +63,7 @@ export interface Claims {
     plan(ip: string | undefined, userAgent: string | undefined): Promise<Planned>;
     note(ip: string | undefined, planned: Planned, verdict: string | undefined): Promise<void>;
     /** What a claim comes to when the SDK withheld the agent that its lookup was to carry. */
-    withheld(ip: string | undefined, planned: Planned, claim: Claim): Promise<Claim>;
+    withheld(ip: string | undefined, planned: Planned, claim: Claim, leftMs: number): Promise<Claim>;
 }
 
 interface Seen {
@@ -79,10 +82,10 @@ const NOTHING: Seen = { agents: [], honest: [], forged: [], until: 0 };
  * {@link MAX_AGENTS_PER_ADDRESS} of them for `ttlS` seconds, an hour at least. Past that, a claim is judged
  * spoofed where one of the address's earlier ones was, or where it names a crawler that would come from a
  * published address. An agent that names its crawler only past what the core reads is never sent, and one that names
- * another there is judged by more than its verdict.
+ * another there is judged by more than its verdict. A record that takes the cache longer than `waitMs` to read goes unread.
  */
 export function crawlerClaims(
-    apiKey: string, baseUrl: string, ttlS: number, warn: (message: string) => void,
+    apiKey: string, baseUrl: string, ttlS: number, waitMs: number, warn: (message: string) => void,
 ): Claims {
     const keptS = Math.max(ttlS, AGENTS_TTL_S);
     let keyTag: string | undefined;
@@ -104,6 +107,8 @@ export function crawlerClaims(
             until: Math.max(...live.map((seen) => seen.until)),
         };
     };
+    const forgedAt = (ip: string, seen: Seen): boolean =>
+        seen.forged.length > 0 || [...judged.of(ip).values()].some((one) => one.forged);
     return {
         plan: async (ip, userAgent) => {
             if (userAgent === undefined || !namesCrawler(userAgent)) {
@@ -121,30 +126,32 @@ export function crawlerClaims(
                 return { agent: userAgent, claim: { ...claim, sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
-            const seen = recall(ip, await read(await keyOf(ip), warn));
-            const spoofedBefore = seen.forged.length > 0;
+            const seen = recall(ip, await read(await keyOf(ip), waitMs, warn));
+            const spoofedBefore = forgedAt(ip, seen);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return { agent: userAgent, tag: tag, claim: { ...claim, sent: true, spoofedBefore: spoofedBefore } };
             }
             return { claim: { ...claim, sent: false, spoofedBefore: spoofedBefore } };
         },
-        withheld: async (ip, planned, claim) => {
-            const seen = ip === undefined ? NOTHING : recall(ip, await read(await keyOf(ip), warn));
-            const own = ip === undefined ? new Map<string, Judged>() : judged.of(ip);
-            const isHonest = planned.tag !== undefined
-                && (seen.honest.includes(planned.tag) || own.get(planned.tag)?.forged === false);
+        withheld: async (ip, planned, claim, leftMs) => {
+            if (ip === undefined) {
+                return { ...claim, sent: false, spoofedBefore: false };
+            }
+            const seen = recall(ip, await read(await keyOf(ip), Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)), warn));
+            // Another copy may have found an agent forged since this one last passed it.
+            const isHonest = planned.tag !== undefined && !seen.forged.includes(planned.tag)
+                && (seen.honest.includes(planned.tag) || judged.of(ip).get(planned.tag)?.forged === false);
             if (isHonest && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }
-            const spoofedBefore = seen.forged.length > 0 || [...own.values()].some((one) => one.forged);
-            return { ...claim, sent: false, spoofedBefore: spoofedBefore };
+            return { ...claim, sent: false, spoofedBefore: forgedAt(ip, seen) };
         },
         note: async (ip, planned, verdict) => {
             if (ip === undefined || planned.tag === undefined) {
                 return;
             }
             const key = await keyOf(ip);
-            const stored = await read(key, warn);
+            const stored = await read(key, waitMs, warn);
             const seen = recall(ip, stored);
             const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, planned.tag])] : seen.forged;
             const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, planned.tag])];
@@ -216,13 +223,21 @@ function strings(list: unknown): string[] {
 }
 
 // Undefined when the cache failed, which says nothing of the address: a record is never written over one unread.
-async function read(key: Request, warn: (message: string) => void): Promise<Seen | undefined> {
+async function read(key: Request, waitMs: number, warn: (message: string) => void): Promise<Seen | undefined> {
     let hit: Response | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer within ${waitMs}ms`)), waitMs);
+    });
     try {
-        hit = await caches.default.match(key);
+        hit = await Promise.race([caches.default.match(key), late]);
     } catch (err) {
         warn(`could not read the data center's cache: ${String(err)}`);
         return undefined;
+    } finally {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+        }
     }
     if (hit === undefined) {
         return NOTHING;
