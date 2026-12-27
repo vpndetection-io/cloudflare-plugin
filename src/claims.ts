@@ -42,8 +42,9 @@ function namesCrawlerPast(bytes: Uint8Array): boolean {
     return false;
 }
 
-// What a record's read gets even where the visitor's time is up.
+// What a record's read gets even where the visitor's time is up, and what it gets where no visitor waits for it.
 const LEAST_WAIT_MS = 50;
+const NOTING_WAIT_MS = 5_000;
 
 // How many addresses a copy of the Worker remembers itself.
 const REMEMBERED = 1000;
@@ -151,7 +152,7 @@ export function crawlerClaims(
                 return;
             }
             const key = await keyOf(ip);
-            const stored = await read(key, waitMs, warn);
+            const stored = await read(key, NOTING_WAIT_MS, warn);
             const seen = recall(ip, stored);
             const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, planned.tag])] : seen.forged;
             const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, planned.tag])];
@@ -224,13 +225,13 @@ function strings(list: unknown): string[] {
 
 // Undefined when the cache failed, which says nothing of the address: a record is never written over one unread.
 async function read(key: Request, waitMs: number, warn: (message: string) => void): Promise<Seen | undefined> {
-    let hit: Response | undefined;
+    let stored: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`no answer within ${waitMs}ms`)), waitMs);
     });
     try {
-        hit = await Promise.race([caches.default.match(key), late]);
+        stored = await Promise.race([caches.default.match(key).then((hit) => hit?.text()), late]);
     } catch (err) {
         warn(`could not read the data center's cache: ${String(err)}`);
         return undefined;
@@ -239,11 +240,11 @@ async function read(key: Request, waitMs: number, warn: (message: string) => voi
             clearTimeout(timer);
         }
     }
-    if (hit === undefined) {
+    if (stored === undefined) {
         return NOTHING;
     }
     try {
-        const seen = await hit.json<Partial<Seen>>();
+        const seen = JSON.parse(stored) as Partial<Seen>;
         if (typeof seen.until !== 'number' || seen.until <= Date.now()) {
             return NOTHING;
         }

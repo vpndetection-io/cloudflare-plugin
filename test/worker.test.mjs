@@ -978,17 +978,19 @@ describe('caching', () => {
     });
 
     test('a crawler record that is never read holds no visitor past the time limit', async () => {
-        const stalled = `Object.defineProperty(globalThis, 'caches', { value: { default: {
-            match: (key) => key.url.includes('/__agents/') ? new Promise(() => {}) : Promise.resolve(undefined),
-            put: async () => {},
-        } } });`;
-        stub = freshStub();
-        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '6000' }, { prelude: stalled });
-        const forged = await Promise.race([
-            visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } }).catch(() => undefined),
-            new Promise((resolve) => setTimeout(() => resolve(undefined), 15_000)),
-        ]);
-        assert.equal(forged?.response.status, 403);
+        for (const answer of ['new Promise(() => {})', 'Promise.resolve(new Response(new ReadableStream()))']) {
+            const stalled = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+                match: (key) => key.url.includes('/__agents/') ? ${answer} : Promise.resolve(undefined),
+                put: async () => {},
+            } } });`;
+            stub = freshStub();
+            const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '2000' }, { prelude: stalled });
+            const forged = await Promise.race([
+                visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } }).catch(() => undefined),
+                new Promise((resolve) => setTimeout(() => resolve(undefined), 8_000)),
+            ]);
+            assert.equal(forged?.response.status, 403, answer);
+        }
     });
 
     test('each API request names the Worker and its version', async () => {
