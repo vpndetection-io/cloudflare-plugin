@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.5 - 2026-12-27
+
+### Fixes
+
+- Wait no longer than `TIMEOUT_MS` when Cloudflare's own cache starts an answer and never ends it ([`ac0fe8f`](https://github.com/vpndetection-io/cloudflare-plugin/commit/ac0fe8f649345221c743c6c8cf8b8576ab02cd95))
+- With `spoofed` in `BLOCK`, share what one copy of the Worker learned about a crawler with the others when that cache is slow. Each of them had to find out for itself ([`ac0fe8f`](https://github.com/vpndetection-io/cloudflare-plugin/commit/ac0fe8f649345221c743c6c8cf8b8576ab02cd95))
+- Take vpndetection 6.4.2: a visitor's answer is kept for its set time and no longer, and four more crawlers are known ([`21260f6`](https://github.com/vpndetection-io/cloudflare-plugin/commit/21260f65d468ebdbb85558182a5af20af53778fa))
+
 ## 1.5.4 - 2026-12-26
 
 ### Fixes
