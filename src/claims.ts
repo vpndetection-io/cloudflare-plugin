@@ -1,3 +1,4 @@
+import { waitUntil } from 'cloudflare:workers';
 import { MAX_AGENTS_PER_ADDRESS, namesCrawler } from 'vpndetection/middleware';
 
 import { digest } from './cache.js';
@@ -42,7 +43,7 @@ function namesCrawlerPast(bytes: Uint8Array): boolean {
     return false;
 }
 
-// What a record's read gets even where the visitor's time is up, and what it gets where no visitor waits for it.
+// What a record's read gets even where the visitor's time is up, and what one gets that no visitor waits for.
 const LEAST_WAIT_MS = 50;
 const NOTING_WAIT_MS = 5_000;
 
@@ -152,7 +153,8 @@ export function crawlerClaims(
                 return;
             }
             const key = await keyOf(ip);
-            const stored = await read(key, NOTING_WAIT_MS, warn);
+            let late: Promise<string | undefined> | undefined;
+            const stored = await read(key, waitMs, warn, { onLate: (pending) => { late = pending; } });
             const seen = recall(ip, stored);
             const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, planned.tag])] : seen.forged;
             const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, planned.tag])];
@@ -172,15 +174,31 @@ export function crawlerClaims(
             if (verdict !== undefined) {
                 judged.note(ip, planned.tag, forged.includes(planned.tag));
             }
-            // One the cache could not read is never written over, and one it holds already is left as it is.
-            if (stored === undefined || same(next, stored)) {
+            if (stored !== undefined) {
+                await save(key, next, stored);
                 return;
             }
-            await caches.default.put(key, new Response(JSON.stringify(next), {
-                headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - Date.now()) / 1000)}` },
-            }));
+            // One the cache could not read is never written over. A slow one is waited for with no visitor, since the
+            // other copies learn of this verdict from it.
+            if (late !== undefined) {
+                waitUntil(read(key, NOTING_WAIT_MS, warn, { pending: late }).then(
+                    (slow) => slow === undefined ? undefined : save(key, recall(ip, slow), slow),
+                ).catch((err: unknown) => {
+                    warn(`could not keep the agents an address was looked up with: ${String(err)}`);
+                }));
+            }
         },
     };
+}
+
+// A record the cache holds already is left as it is.
+async function save(key: Request, next: Seen, stored: Seen): Promise<void> {
+    if (same(next, stored)) {
+        return;
+    }
+    await caches.default.put(key, new Response(JSON.stringify(next), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${Math.ceil((next.until - Date.now()) / 1000)}` },
+    }));
 }
 
 interface Judged {
@@ -223,15 +241,26 @@ function strings(list: unknown): string[] {
     return Array.isArray(list) ? list.filter((one) => typeof one === 'string') : [];
 }
 
+async function stored(key: Request): Promise<string | undefined> {
+    return (await caches.default.match(key))?.text();
+}
+
 // Undefined when the cache failed, which says nothing of the address: a record is never written over one unread.
-async function read(key: Request, waitMs: number, warn: (message: string) => void): Promise<Seen | undefined> {
-    let stored: string | undefined;
+// `pending` is a read begun before, and `onLate` gets the one that outlasted `waitMs`.
+async function read(
+    key: Request, waitMs: number, warn: (message: string) => void,
+    { pending = stored(key), onLate }: { pending?: Promise<string | undefined>; onLate?: (pending: Promise<string | undefined>) => void } = {},
+): Promise<Seen | undefined> {
+    let text: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`no answer within ${waitMs}ms`)), waitMs);
+        timer = setTimeout(() => {
+            onLate?.(pending);
+            reject(new Error(`no answer within ${waitMs}ms`));
+        }, waitMs);
     });
     try {
-        stored = await Promise.race([caches.default.match(key).then((hit) => hit?.text()), late]);
+        text = await Promise.race([pending, late]);
     } catch (err) {
         warn(`could not read the data center's cache: ${String(err)}`);
         return undefined;
@@ -240,11 +269,11 @@ async function read(key: Request, waitMs: number, warn: (message: string) => voi
             clearTimeout(timer);
         }
     }
-    if (stored === undefined) {
+    if (text === undefined) {
         return NOTHING;
     }
     try {
-        const seen = JSON.parse(stored) as Partial<Seen>;
+        const seen = JSON.parse(text) as Partial<Seen>;
         if (typeof seen.until !== 'number' || seen.until <= Date.now()) {
             return NOTHING;
         }

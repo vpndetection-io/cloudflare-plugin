@@ -132,7 +132,7 @@ async function outbound(request) {
         return Response.json({ success: good });
     }
     if (url.host === new URL(SITE).host) {
-        stub.origin.push({ path: url.pathname, headers: Object.fromEntries(request.headers) });
+        stub.origin.push({ path: url.pathname, headers: Object.fromEntries(request.headers), body: await request.text() });
         return new Response(`origin ${url.pathname}`, { headers: { 'content-type': 'text/plain' } });
     }
     return new Response('unexpected request', { status: 599 });
@@ -991,6 +991,31 @@ describe('caching', () => {
             ]);
             assert.equal(forged?.response.status, 403, answer);
         }
+    });
+
+    test('a crawler\'s verdict is saved for the other copies by a slow cache, with no visitor waiting for it', async () => {
+        const slow = `Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: (key) => key.url.includes('/__agents/')
+                ? new Promise((resolve) => setTimeout(() => resolve(undefined), 3000)) : Promise.resolve(undefined),
+            put: async (key, record) => {
+                if (key.url.includes('/__agents/')) {
+                    await fetch('${SITE}/saved', { method: 'POST', body: await record.text() });
+                }
+            },
+        } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '4000' }, { prelude: slow });
+        await visit(mf, VPN);
+        const from = Date.now();
+        const { response } = await visit(mf, CLEAN, '/', { headers: { 'User-Agent': GOOGLEBOT } });
+        // A quarter of the limit for each of the two reads, and well short of the cache's three seconds after them.
+        assert.ok(Date.now() - from < 3_500, `${Date.now() - from} ms`);
+        assert.equal(response.status, 403);
+        const saved = () => stub.origin.find((one) => one.path === '/saved');
+        for (const until = Date.now() + 10_000; saved() === undefined && Date.now() < until;) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.equal(JSON.parse(saved().body).forged.length, 1);
     });
 
     test('each API request names the Worker and its version', async () => {
