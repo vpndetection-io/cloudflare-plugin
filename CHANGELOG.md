@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.8 - 2026-12-28
+
+### Fixes
+
+- Check a path under an `ALLOW_PATHS` prefix that spells a dot or a slash with a look-alike, such as `/webhooks/%e2%80%a5/admin` or one with full-width dots: it was let through with no lookup, though some servers read `/admin` in it ([`602e3fd`](https://github.com/vpndetection-io/cloudflare-plugin/commit/602e3fd78f04a08faf2d8a84ccfb63a4d0376a98)), ([`f1dd477`](https://github.com/vpndetection-io/cloudflare-plugin/commit/f1dd4772de293dd0eaf2ae82644bdbb569add4d7))
+
 ## 1.5.7 - 2026-12-28
 
 ### Fixes
