@@ -671,6 +671,7 @@ describe('signals', () => {
             assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
         }
         assert.equal(await claims(turned, 70), 403);
+        assert.equal(await claims(turned, 71), 403, 'and goes on being known');
     });
 
     test('an agent another copy found honest is let in where the cache says so once and then stops answering', async () => {
@@ -686,10 +687,30 @@ describe('signals', () => {
                 },
                 put: async () => {},
             } } });`);
-        for (const name of ['a', 'b', 'c', 'd', 'e']) {
+        // A forger of this copy's own on the address, which refuses whatever the copy knows nothing of.
+        assert.equal(await claims('GPTBot/2', 62), 403);
+        for (const name of ['a', 'b', 'c', 'd']) {
             await claims(`${name}-monitor-bot`, 62);
         }
         assert.equal(await claims(honest, 70), 200);
+        assert.equal(await claims(honest, 71), 200, 'and goes on being known');
+    });
+
+    test('an agent this copy knows as forged stays refused where another copy\'s record passes it', async () => {
+        const agent = 'GPTBot/1';
+        const tag = createHash('sha256').update(agent).digest('hex').slice(0, 16);
+        const record = JSON.stringify({ agents: [tag], honest: [tag], forged: [], until: Date.now() + 24 * 3_600_000 });
+        stub = freshStub();
+        const claims = await clocked(`Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => minutes >= 70 && key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async () => {},
+        } } });`);
+        assert.equal(await claims(agent, 0), 403);
+        assert.equal(await claims(agent, 59), 403);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
+        }
+        assert.equal(await claims(agent, 70), 403);
     });
 
     test('what a slow cache knows of an address is remembered once it answers', async () => {
@@ -707,6 +728,31 @@ describe('signals', () => {
         assert.equal(await claims('first-monitor-bot'), 200, 'before the cache has answered');
         await new Promise((resolve) => setTimeout(resolve, 1_500));
         assert.equal(await claims('second-monitor-bot'), 403, 'past the bound of an address known for forging');
+    });
+
+    test('what a read brings late is kept for an agent that is never looked up', async () => {
+        const tag = createHash('sha256').update('GPTBot/1').digest('hex').slice(0, 16);
+        const record = JSON.stringify({ agents: [tag], honest: [], forged: [tag], until: Date.now() + 3_600_000 });
+        stub = freshStub();
+        // Four agents are looked up with two reads each, the fifth's one read is slow, and every one after it hangs.
+        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '1000' }, {
+            prelude: `let reads = 0;
+                Object.defineProperty(globalThis, 'caches', { value: { default: {
+                    match: (key) => {
+                        if (!key.url.includes('/__agents/') || ++reads <= 8) { return Promise.resolve(undefined); }
+                        return reads === 9
+                            ? new Promise((resolve) => setTimeout(() => resolve(new Response('${record}')), 600))
+                            : new Promise(() => {});
+                    },
+                    put: async () => {},
+                } } });`,
+        });
+        const claims = async (agent) => (await visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } })).response.status;
+        for (const name of ['a', 'b', 'c', 'd', 'e']) {
+            assert.equal(await claims(`${name}-monitor-bot`), 200, name);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_200));
+        assert.equal(await claims('f-monitor-bot'), 403, 'past the bound of an address known for forging');
     });
 
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
@@ -818,13 +864,20 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin', '/webhooks/..%252Fadmin',
             '/webhooks/%2e%09%2e/admin', '/webhooks/..%00/admin', '/webhooks/..%00x', '/webhooks/.%09.%00x', '/webhooks/..%3f',
             '/webhooks/%252e%252e%00x', '/webhooks/%2%00e%2%00e%00x', '/webhooks/..%20x', '/webhooks/..%7f/admin',
+            '/webhooks/%u002e%u002e/admin', '/webhooks/%c0%ae%c0%ae/admin', '/webhooks/%e0%80%ae%e0%80%ae/admin',
+            '/webhooks/%f0%80%80%ae%f0%80%80%ae/admin', '/webhooks/..%c0%afadmin', '/webhooks/..%c1%9cadmin',
+            '/webhooks/..%u2215admin', '/webhooks/%25c0%25ae%25c0%25ae/admin', '/webhooks/%%75002e%%75002e/admin',
+            '/webhooks/%c%000%ae%c0%09%ae/admin', '/webhooks/%u%00002e./admin',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
             assert.equal(origin, undefined, path);
         }
         assert.equal((await visit(mf, VPN, '/webhooks/v1.2/a..b')).response.status, 200, 'dots inside a name are fine');
-        for (const path of ['/webhooks/group%2Fproject/trigger', '/webhooks/50%25-off.png', '/webhooks/100%', '/webhooks/a%3Bb']) {
+        for (const path of [
+            '/webhooks/group%2Fproject/trigger', '/webhooks/50%25-off.png', '/webhooks/100%', '/webhooks/a%3Bb',
+            '/webhooks/caf%C3%A9', '/webhooks/%e0%a4%b9', '/webhooks/%f0%9f%98%80',
+        ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 200, `${path} leads nowhere else`);
         }
     });

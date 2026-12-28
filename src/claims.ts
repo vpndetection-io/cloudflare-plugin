@@ -111,6 +111,26 @@ export function crawlerClaims(
         }
         memory.set(ip, seen);
     };
+    // What a read brings is this copy's from then on, since the next one can fail.
+    const learn = (ip: string, tag: string | undefined, stored: Seen | undefined): Seen => {
+        const seen = recall(ip, stored);
+        if (stored !== undefined && stored.agents.length > 0) {
+            remember(ip, seen);
+            if (tag !== undefined && seen.forged.includes(tag)) {
+                judged.note(ip, tag, true);
+            }
+        }
+        return seen;
+    };
+    // One that takes the cache too long is waited for with no visitor.
+    const consult = async (ip: string, tag: string | undefined, ms: number): Promise<Seen> => {
+        const key = await keyOf(ip);
+        return learn(ip, tag, await read(key, ms, warn, {
+            onLate: (pending) => waitUntil(read(key, NOTING_WAIT_MS, warn, { pending: pending }).then((slow) => {
+                learn(ip, tag, slow);
+            })),
+        }));
+    };
     const forgedAt = (ip: string, seen: Seen): boolean =>
         seen.forged.length > 0 || [...judged.of(ip).values()].some((one) => one.forged);
     return {
@@ -130,7 +150,7 @@ export function crawlerClaims(
                 return { agent: userAgent, claim: { ...claim, sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
-            const seen = recall(ip, await read(await keyOf(ip), waitMs, warn));
+            const seen = await consult(ip, tag, waitMs);
             const spoofedBefore = forgedAt(ip, seen);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return {
@@ -144,10 +164,12 @@ export function crawlerClaims(
             if (ip === undefined) {
                 return { ...claim, sent: false, spoofedBefore: false };
             }
-            const seen = recall(ip, await read(await keyOf(ip), Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)), warn));
+            const seen = await consult(ip, planned.tag, Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)));
+            const own = planned.tag === undefined ? undefined : judged.of(ip).get(planned.tag)?.forged;
             // Another copy may have found an agent forged since this one last passed it, and this read can fail where `plan`'s didn't.
-            const isHonest = planned.tag !== undefined && planned.isForged !== true && !seen.forged.includes(planned.tag)
-                && (planned.isHonest === true || seen.honest.includes(planned.tag) || judged.of(ip).get(planned.tag)?.forged === false);
+            // Nor does another copy's record clear one this copy knows as forged.
+            const isHonest = planned.tag !== undefined && planned.isForged !== true && own !== true
+                && !seen.forged.includes(planned.tag) && (planned.isHonest === true || seen.honest.includes(planned.tag) || own === false);
             if (isHonest && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }

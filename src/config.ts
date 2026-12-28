@@ -139,6 +139,9 @@ export function parseEnv(env: Env): Parsed {
 // of the path to another, so it may stand between any two characters and after the last.
 const DOTS = /(?:^|[/\\])\0?\.\0?\.?\0?(?:[/\\;?#\0]|$)/;
 const ESCAPE = /%\0?([0-9a-f])\0?([0-9a-f])/gi;
+// A character, a dot or a slash among them, in a spelling no browser sends and some older servers still read: `%u002e`,
+// or UTF-8 longer than it has to be.
+const ODD = /%\0?(?:u(?:\0?[0-9a-f]){4}|c\0?[01]|e\0?0\0?%\0?[89]|f\0?0\0?%\0?8)/i;
 
 /**
  * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
@@ -148,7 +151,7 @@ function leadsOut(rest: string): boolean {
     let text = rest;
     for (let round = 0; round < 4; round++) {
         text = text.replace(/[\0- \x7f]+/g, '\0');
-        if (DOTS.test(text)) {
+        if (DOTS.test(text) || ODD.test(text)) {
             return true;
         }
         const decoded = text.replace(ESCAPE, (_, high: string, low: string) => String.fromCharCode(parseInt(high + low, 16)));
