@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.7 - 2026-12-28
+
+### Fixes
+
+- Check a path that steps out of `ALLOW_PATHS` with a dot or a slash spelled the way some older servers still read, such as `/webhooks/%c0%ae%c0%ae/admin` or `/webhooks/%u002e%u002e/admin`: it was let through with no lookup ([`2f6f790`](https://github.com/vpndetection-io/cloudflare-plugin/commit/2f6f7907a54ee86fcb1187d561017e19e37d841c)), ([`86c27a2`](https://github.com/vpndetection-io/cloudflare-plugin/commit/86c27a29014d7b2540875ff007417a614349d66f))
+- With `spoofed` in `BLOCK`, keep what the data center's cache said about an address for the next request. With the cache slow again, a forged crawler could get in, or a genuine one be refused ([`2f6f790`](https://github.com/vpndetection-io/cloudflare-plugin/commit/2f6f7907a54ee86fcb1187d561017e19e37d841c))
+- Take vpndetection 6.5.0, which recognizes five more crawlers. The answer passed to your site also says how a residential or mobile proxy address matched ([`eaaa92d`](https://github.com/vpndetection-io/cloudflare-plugin/commit/eaaa92d373c39eed04f6d8d99386c3d06c7ea61d))
+
 ## 1.5.6 - 2026-12-28
 
 ### Fixes
