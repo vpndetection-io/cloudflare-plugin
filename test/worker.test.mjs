@@ -537,6 +537,24 @@ describe('signals', () => {
         assert.equal((await claims(turned)).response.status, 403, 'the later verdict stands');
     });
 
+    test('an address another copy found forging stays known where its record is read only once', async () => {
+        const tag = createHash('sha256').update('GPTBot/1').digest('hex').slice(0, 16);
+        const record = JSON.stringify({ agents: [tag], honest: [], forged: [tag], until: Date.now() + 3_600_000 });
+        const prelude = `let reads = 0;
+            const readOnce = () => ++reads > 5 ? new Promise(() => {}) : Promise.resolve(new Response('${record}'));
+            Object.defineProperty(globalThis, 'caches', { value: { default: {
+                match: (key) => key.url.includes('/__agents/') ? readOnce() : Promise.resolve(undefined),
+                put: async () => {},
+            } } });`;
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed' }, { prelude: prelude });
+        stub.apiDelayMs = 300;
+        const at = await Promise.all([1, 2, 3, 4, 5].map((i) => (
+            visit(mf, CLEAN, '/', { headers: { 'User-Agent': `reader-${i}-bot` } })
+        )));
+        assert.deepEqual(at.map((v) => v.response.status).sort(), [200, 200, 200, 200, 403], 'the one the SDK withheld');
+    });
+
     test('a crawler\'s name is seen where the API stops reading the agent, and one before it keeps its verdict', async () => {
         stub = freshStub();
         const mf = await worker({ BLOCK: 'spoofed' });
@@ -632,6 +650,44 @@ describe('signals', () => {
             assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
         }
         assert.equal(await claims(turned, 70), 403);
+    });
+
+    test('and where the cache says so once and then stops answering', async () => {
+        const turned = 'price-watch-bot/1.0';
+        const tag = createHash('sha256').update(turned).digest('hex').slice(0, 16);
+        const record = JSON.stringify({ agents: [tag], honest: [], forged: [tag], until: Date.now() + 24 * 3_600_000 });
+        stub = freshStub();
+        const claims = await clocked(`let late = 0;
+            Object.defineProperty(globalThis, 'caches', { value: { default: {
+                match: (key) => {
+                    if (minutes < 70 || !key.url.includes('/__agents/')) { return Promise.resolve(undefined); }
+                    return late++ === 0 ? Promise.resolve(new Response('${record}')) : new Promise(() => {});
+                },
+                put: async () => {},
+            } } });`);
+        assert.equal(await claims(turned, 0), 200);
+        assert.equal(await claims(turned, 59), 200);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            assert.equal(await claims(`${name}-monitor-bot`, 62), 200, name);
+        }
+        assert.equal(await claims(turned, 70), 403);
+    });
+
+    test('what a slow cache knows of an address is remembered once it answers', async () => {
+        const tags = [1, 2, 3, 4].map((i) => createHash('sha256').update(`GPTBot/1.${i}`).digest('hex').slice(0, 16));
+        const record = JSON.stringify({ agents: tags, honest: [], forged: tags, until: Date.now() + 3_600_000 });
+        stub = freshStub();
+        const mf = await worker({ BLOCK: 'spoofed', TIMEOUT_MS: '1000' }, {
+            prelude: `Object.defineProperty(globalThis, 'caches', { value: { default: {
+                match: (key) => key.url.includes('/__agents/')
+                    ? new Promise((resolve) => setTimeout(() => resolve(new Response('${record}')), 800)) : Promise.resolve(undefined),
+                put: async () => {},
+            } } });`,
+        });
+        const claims = async (agent) => (await visit(mf, CLEAN, '/', { headers: { 'User-Agent': agent } })).response.status;
+        assert.equal(await claims('first-monitor-bot'), 200, 'before the cache has answered');
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        assert.equal(await claims('second-monitor-bot'), 403, 'past the bound of an address known for forging');
     });
 
     test('a vouched-for crawler past its address\'s bound is still let through', async () => {
@@ -741,6 +797,8 @@ globalThis.fetch = async (input, init) => {
         for (const path of [
             '/webhooks/..%2Fadmin', '/webhooks/..%2fadmin', '/webhooks/..;/admin', '/webhooks/..%5Cadmin',
             '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin', '/webhooks/..%252Fadmin',
+            '/webhooks/%2e%09%2e/admin', '/webhooks/..%00/admin', '/webhooks/..%00x', '/webhooks/.%09.%00x', '/webhooks/..%3f',
+            '/webhooks/%252e%252e%00x', '/webhooks/%2%00e%2%00e%00x', '/webhooks/..%20x',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
@@ -806,10 +864,12 @@ describe('failures', () => {
     test('FAIL_CLOSED refuses while the API fails', async () => {
         stub = freshStub();
         stub.apiStatus = 500;
-        const mf = await worker({ FAIL_CLOSED: 'true' });
-        const { response, body } = await visit(mf, CLEAN);
-        assert.equal(response.status, 403);
-        assert.match(body, /couldn&#39;t check your connection/);
+        for (const message of ['', 'No VPNs, please.']) {
+            const mf = await worker({ FAIL_CLOSED: 'true', BLOCK_MESSAGE: message });
+            const { response, body } = await visit(mf, CLEAN);
+            assert.equal(response.status, 403);
+            assert.match(body, /couldn&#39;t check your connection/, 'your own sentence is for whoever matched');
+        }
     });
 
     test('a key the API refuses fails open', async () => {
@@ -1099,6 +1159,16 @@ describe('setup page', () => {
         assert.equal(response.status, 200);
         assert.match(body, /Accepted, on the Starter plan\./);
         assert.match(body, /matched vpn, so on your site\s+the Worker would refuse you/);
+    });
+
+    test('a base URL with a login in it is named without the login', async () => {
+        stub = freshStub();
+        for (const url of ['https://user:secret@example.com', 'user:secret@example.com']) {
+            const mf = await worker({ VPNDETECTION_BASE_URL: url });
+            const body = await (await mf.dispatchFetch(`${SETUP}/`, { headers: BROWSER })).text();
+            assert.match(body, /VPNDETECTION_BASE_URL holds a user name or a password/, url);
+            assert.doesNotMatch(body, /secret/, url);
+        }
     });
 
     test('it says why the reader\'s lookup failed when the organization\'s full lookups are used', async () => {

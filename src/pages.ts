@@ -19,7 +19,8 @@ const LABELS: Record<string, { phrase: string; off: boolean }> = {
 
 /** The refusal: a page for a browser, a line of JSON for anything else. */
 export function refusal(request: Request, ip: string | undefined, signals: string[], message?: string): Response {
-    const text = message ?? defaultMessage(signals);
+    // Your own sentence is for whoever matched, not for somebody no answer came for.
+    const text = signals.includes('unavailable') ? UNAVAILABLE : message ?? defaultMessage(signals);
     if (!wantsHtml(request)) {
         return Response.json({ error: 'access denied' }, { status: 403, headers: noStore() });
     }
@@ -102,10 +103,9 @@ Worker checks every visitor to it. <a href="${DOCS}">The guide</a> has every ste
     return html(200, 'VPNDetection is running', body);
 }
 
+const UNAVAILABLE = 'This site couldn\'t check your connection just now. Try again in a minute.';
+
 function defaultMessage(signals: string[]): string {
-    if (signals.includes('unavailable')) {
-        return 'This site couldn\'t check your connection just now. Try again in a minute.';
-    }
     const labels = signals.map((s) => LABELS[s]).filter((l) => l !== undefined);
     if (labels.length === 0) {
         return 'This site doesn\'t accept connections from the network you\'re on.';

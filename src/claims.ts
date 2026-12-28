@@ -58,6 +58,8 @@ export interface Planned {
     claim?: Claim;
     /** The agent's digest, kept with its address once the lookup is answered. */
     tag?: string;
+    /** Whether the address's record has the agent as forged. */
+    isForged?: boolean;
 }
 
 /** The crawler agents each address was looked up with, kept beside the answers in the data center. */
@@ -100,14 +102,13 @@ export function crawlerClaims(
     const judged = verdicts(keptS * 1000);
     const recall = (ip: string, stored: Seen | undefined): Seen => {
         const own = memory.get(ip) ?? NOTHING;
-        const live = [own.until > Date.now() ? own : NOTHING, stored ?? NOTHING];
-        const forged = [...new Set(live.flatMap((seen) => seen.forged))];
-        return {
-            agents: [...new Set(live.flatMap((seen) => seen.agents))],
-            honest: [...new Set(live.flatMap((seen) => seen.honest))].filter((tag) => !forged.includes(tag)),
-            forged: forged,
-            until: Math.max(...live.map((seen) => seen.until)),
-        };
+        return merged(own.until > Date.now() ? own : NOTHING, stored ?? NOTHING);
+    };
+    const remember = (ip: string, seen: Seen): void => {
+        if (memory.size >= REMEMBERED && !memory.has(ip)) {
+            memory.clear();
+        }
+        memory.set(ip, seen);
     };
     const forgedAt = (ip: string, seen: Seen): boolean =>
         seen.forged.length > 0 || [...judged.of(ip).values()].some((one) => one.forged);
@@ -131,7 +132,10 @@ export function crawlerClaims(
             const seen = recall(ip, await read(await keyOf(ip), waitMs, warn));
             const spoofedBefore = forgedAt(ip, seen);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
-                return { agent: userAgent, tag: tag, claim: { ...claim, sent: true, spoofedBefore: spoofedBefore } };
+                return {
+                    agent: userAgent, tag: tag, isForged: seen.forged.includes(tag),
+                    claim: { ...claim, sent: true, spoofedBefore: spoofedBefore },
+                };
             }
             return { claim: { ...claim, sent: false, spoofedBefore: spoofedBefore } };
         },
@@ -140,13 +144,13 @@ export function crawlerClaims(
                 return { ...claim, sent: false, spoofedBefore: false };
             }
             const seen = recall(ip, await read(await keyOf(ip), Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)), warn));
-            // Another copy may have found an agent forged since this one last passed it.
-            const isHonest = planned.tag !== undefined && !seen.forged.includes(planned.tag)
+            // Another copy may have found an agent forged since this one last passed it, and this read can fail where `plan`'s didn't.
+            const isHonest = planned.tag !== undefined && planned.isForged !== true && !seen.forged.includes(planned.tag)
                 && (seen.honest.includes(planned.tag) || judged.of(ip).get(planned.tag)?.forged === false);
             if (isHonest && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }
-            return { ...claim, sent: false, spoofedBefore: forgedAt(ip, seen) };
+            return { ...claim, sent: false, spoofedBefore: claim.spoofedBefore || forgedAt(ip, seen) };
         },
         note: async (ip, planned, verdict) => {
             if (ip === undefined || planned.tag === undefined) {
@@ -167,10 +171,7 @@ export function crawlerClaims(
             if (!same(next, seen)) {
                 next.until = Date.now() + keptS * 1000;
             }
-            if (memory.size >= REMEMBERED && !memory.has(ip)) {
-                memory.clear();
-            }
-            memory.set(ip, next);
+            remember(ip, next);
             if (verdict !== undefined) {
                 judged.note(ip, planned.tag, forged.includes(planned.tag));
             }
@@ -181,13 +182,28 @@ export function crawlerClaims(
             // One the cache could not read is never written over. A slow one is waited for with no visitor, since the
             // other copies learn of this verdict from it.
             if (late !== undefined) {
-                waitUntil(read(key, NOTING_WAIT_MS, warn, { pending: late }).then(
-                    (slow) => slow === undefined ? undefined : save(key, recall(ip, slow), slow),
-                ).catch((err: unknown) => {
+                waitUntil(read(key, NOTING_WAIT_MS, warn, { pending: late }).then(async (slow) => {
+                    if (slow !== undefined) {
+                        // What this copy remembers can be gone by now, or have grown.
+                        const whole = merged(next, recall(ip, slow));
+                        remember(ip, whole);
+                        await save(key, whole, slow);
+                    }
+                }).catch((err: unknown) => {
                     warn(`could not keep the agents an address was looked up with: ${String(err)}`);
                 }));
             }
         },
+    };
+}
+
+function merged(...records: Seen[]): Seen {
+    const forged = [...new Set(records.flatMap((seen) => seen.forged))];
+    return {
+        agents: [...new Set(records.flatMap((seen) => seen.agents))],
+        honest: [...new Set(records.flatMap((seen) => seen.honest))].filter((tag) => !forged.includes(tag)),
+        forged: forged,
+        until: Math.max(...records.map((seen) => seen.until)),
     };
 }
 

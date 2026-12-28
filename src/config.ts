@@ -62,6 +62,10 @@ const schema = z.object({
         if (v === '') {
             return undefined;
         }
+        // The SDK refuses one as it starts, which would fail every request. Never repeated here: a page shows these words.
+        if (holdsLogin(v)) {
+            return fail('holds a user name or a password, which a lookup cannot send');
+        }
         return /^https?:\/\/[^/\s]+/.test(v) ? v : fail(`is "${v}", not an http or https URL`);
     }),
     BLOCK: field((v, fail) => split(v).map((e) => {
@@ -130,8 +134,11 @@ export function parseEnv(env: Env): Parsed {
     };
 }
 
-// A step up or in place, with either slash and with the semicolon a Java server ends a part of a path at.
-const DOTS = /(?:^|[/\\])\.\.?(?:[/\\;]|$)/;
+// A step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with the marks
+// a path itself ends at. A NUL stands for any control character or space here, which is nothing to one server and the end
+// of the path to another, so it may stand between any two characters and at either end.
+const DOTS = /(?:^|[/\\\0])\0?\.\0?\.?\0?(?:[/\\;?#\0]|$)/;
+const ESCAPE = /%\0?([0-9a-f])\0?([0-9a-f])/gi;
 
 /**
  * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
@@ -140,10 +147,11 @@ const DOTS = /(?:^|[/\\])\.\.?(?:[/\\;]|$)/;
 function leadsOut(rest: string): boolean {
     let text = rest;
     for (let round = 0; round < 4; round++) {
+        text = text.replace(/[\0- ]+/g, '\0');
         if (DOTS.test(text)) {
             return true;
         }
-        const decoded = text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+        const decoded = text.replace(ESCAPE, (_, high: string, low: string) => String.fromCharCode(parseInt(high + low, 16)));
         if (decoded === text) {
             return false;
         }
@@ -210,6 +218,20 @@ function field<T>(parse: (value: string, fail: (message: string) => never) => T,
         };
         return parse((raw ?? unset).trim(), fail);
     }));
+}
+
+// A login in a base URL, with a slash in its password or no scheme in front too, so that no message repeats one. An `@` in a
+// URL's path is none.
+function holdsLogin(baseUrl: string): boolean {
+    if (!baseUrl.includes('@')) {
+        return false;
+    }
+    try {
+        const url = new URL(baseUrl);
+        return !/^https?:$/.test(url.protocol) || url.username !== '' || url.password !== '';
+    } catch {
+        return true;
+    }
 }
 
 function flag(fallback: boolean) {
