@@ -139,30 +139,68 @@ export function parseEnv(env: Env): Parsed {
 // path to another, so it may stand between any two characters and after the last.
 const DOTS = /(?:^|[/\\])\0?\.\0?\.?\0?(?:[/\\;?#\0]|$)/;
 const ESCAPE = /%\0?([0-9a-f])\0?([0-9a-f])/gi;
-// A dot, a slash or a percent sign in a spelling that some servers still read as one: `%u002e`, UTF-8 longer than it has to be
-// such as `%c0%ae`, or a look-alike such as the full-width dot. A character here is a byte, so a look-alike is two or three.
-const ODD = new RegExp([
-    /%[uU][0-9a-fA-F]{4}/,
-    /[\xc0\xc1\xf5-\xff]|\xe0(?![\xa0-\xbf])|\xf0(?![\x90-\xbf])/,
-    /\xe2(?:\x80[\xa4\xa5]|\x81\x84|\x88[\x95\x96])|\xef(?:\xb9[\x92\xa8\xaa]|\xbc[\x85\x8e\x8f\xbc])/,
-].map((one) => one.source).join('|'));
+const WIDE_ESCAPE = /%\0?u((?:\0?[0-9a-f]){4})/gi;
+
+// The characters that NFKC or Windows folds to ASCII, in UTF-8's bytes, beside the full-width ones.
+const LOOK_ALIKES: Record<string, string> = {
+    '\xe2\x80\xa4': '.', '\xe2\x80\xa5': '..', '\xef\xb8\xb0': '..', '\xef\xb9\x92': '.',
+    '\xe2\x81\x84': '/', '\xe2\x88\x95': '/', '\xe2\x88\x96': '\\', '\xef\xb9\xa8': '\\', '\xc2\xa5': '\\', '\xe2\x82\xa9': '\\',
+    '\xcd\xbe': ';', '\xef\xb9\x94': ';', '\xef\xb9\x96': '?', '\xef\xb9\x9f': '#', '\xef\xb9\xaa': '%',
+};
+const LOOK_ALIKE = new RegExp(Object.keys(LOOK_ALIKES).join('|'), 'g');
+const FULL_WIDTH = /\xef(?:\xbc([\x81-\xbf])|\xbd([\x80-\x9e]))/g;
+
+// ASCII in more bytes of UTF-8 than it takes, `%c0%ae`, as a server reads it that checks neither the length nor that the
+// later bytes are later bytes: `%e0%40%ae` is a dot too.
+const NONE = '\\0?[\\0@\\x80\\xc0]';
+const HIGH = '\\0?([\\0\\x01@A\\x80\\x81\\xc0\\xc1])';
+const OVERLONG = new RegExp(
+    `(?:([\\xc0\\xc1])|\\xe0${HIGH}|\\xf0${NONE}${HIGH}|\\xf8(?:${NONE}){2}${HIGH}|\\xfc(?:${NONE}){3}${HIGH})\\0?([^\\0])`, 'g');
+
+/** A path with every odd spelling of an ASCII character that some server still reads as one put as that character. */
+function fold(text: string): string {
+    return text
+        .replace(WIDE_ESCAPE, (_, hex: string) => bytes(String.fromCharCode(parseInt(hex.replaceAll('\0', ''), 16))))
+        .replace(LOOK_ALIKE, (found) => LOOK_ALIKES[found] ?? found)
+        .replace(FULL_WIDTH, (_, low?: string, high?: string) =>
+            String.fromCharCode(low === undefined ? high!.charCodeAt(0) - 0x20 : low.charCodeAt(0) - 0x60))
+        .replace(OVERLONG, (_, ...found: (string | undefined)[]) => {
+            const high = found.slice(0, 5).find((byte) => byte !== undefined)!;
+            return String.fromCharCode((high.charCodeAt(0) & 1) << 6 | found[5]!.charCodeAt(0) & 0x3f);
+        });
+}
+
+/** Text with each character past `\xff` as its bytes in UTF-8, since a platform hands over a path's raw ones either way. */
+function bytes(text: string): string {
+    return text.replace(/[^\0-\xff]/gu, (character) => String.fromCharCode(...new TextEncoder().encode(character)));
+}
 
 /**
  * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
- * `/webhooks/..%252Fadmin` where a proxy and an app each decode it once. An escape that hides no step is let be.
+ * `/webhooks/..%252Fadmin` where a proxy and an app each decode it once. An escape that hides no step is let be, and so is
+ * a look-alike in a file's name.
  */
 function leadsOut(rest: string): boolean {
-    let text = rest;
+    let texts = [bytes(rest)];
     for (let round = 0; round < 4; round++) {
-        text = text.replace(/[\0- \x7f]+/g, '\0');
-        if (DOTS.test(text) || ODD.test(text.replaceAll('\0', ''))) {
-            return true;
+        const next = new Set<string>();
+        for (const blanked of texts) {
+            const text = blanked.replace(/[\0- \x7f]+/g, '\0');
+            // One server folds what the next takes as it stands, so both readings go on.
+            for (const read of new Set([text, fold(text)])) {
+                if (DOTS.test(read)) {
+                    return true;
+                }
+                const decoded = read.replace(ESCAPE, (_, high: string, low: string) => String.fromCharCode(parseInt(high + low, 16)));
+                if (decoded !== text) {
+                    next.add(decoded);
+                }
+            }
         }
-        const decoded = text.replace(ESCAPE, (_, high: string, low: string) => String.fromCharCode(parseInt(high + low, 16)));
-        if (decoded === text) {
+        if (next.size === 0) {
             return false;
         }
-        text = decoded;
+        texts = [...next];
     }
     return true;
 }
