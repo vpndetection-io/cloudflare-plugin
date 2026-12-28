@@ -140,8 +140,13 @@ export function parseEnv(env: Env): Parsed {
 const DOTS = /(?:^|[/\\])\0?\.\0?\.?\0?(?:[/\\;?#\0]|$)/;
 const ESCAPE = /%\0?([0-9a-f])\0?([0-9a-f])/gi;
 // A character, a dot or a slash among them, in a spelling no browser sends and some older servers still read: `%u002e`,
-// or UTF-8 longer than it has to be.
-const ODD = /%\0?(?:u(?:\0?[0-9a-f]){4}|c\0?[01]|e\0?0\0?%\0?[89]|f\0?0\0?%\0?8)/i;
+// or UTF-8 longer than it has to be. The first byte of `e0` and `f0` may have been decoded a round before the second. No
+// `i` flag, under which `\xf0` would match the first byte of a Cyrillic letter too.
+const ODD = new RegExp([
+    /%\0?(?:[uU](?:\0?[\da-fA-F]){4}|[cC]\0?[01]|[fF]\0?[89a-dA-D])/,
+    /(?:%\0?[eE]\0?0|\xe0)\0?(?:%\0?[89]|[\x80-\x9f])/,
+    /(?:%\0?[fF]\0?0|\xf0)\0?(?:%\0?8|[\x80-\x8f])/,
+].map((one) => one.source).join('|'));
 
 /**
  * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
