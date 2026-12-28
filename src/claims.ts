@@ -58,8 +58,9 @@ export interface Planned {
     claim?: Claim;
     /** The agent's digest, kept with its address once the lookup is answered. */
     tag?: string;
-    /** Whether the address's record has the agent as forged. */
+    /** Whether the address's record has the agent as forged, or as judged and no forgery. */
     isForged?: boolean;
+    isHonest?: boolean;
 }
 
 /** The crawler agents each address was looked up with, kept beside the answers in the data center. */
@@ -133,7 +134,7 @@ export function crawlerClaims(
             const spoofedBefore = forgedAt(ip, seen);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return {
-                    agent: userAgent, tag: tag, isForged: seen.forged.includes(tag),
+                    agent: userAgent, tag: tag, isForged: seen.forged.includes(tag), isHonest: seen.honest.includes(tag),
                     claim: { ...claim, sent: true, spoofedBefore: spoofedBefore },
                 };
             }
@@ -146,25 +147,26 @@ export function crawlerClaims(
             const seen = recall(ip, await read(await keyOf(ip), Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)), warn));
             // Another copy may have found an agent forged since this one last passed it, and this read can fail where `plan`'s didn't.
             const isHonest = planned.tag !== undefined && planned.isForged !== true && !seen.forged.includes(planned.tag)
-                && (seen.honest.includes(planned.tag) || judged.of(ip).get(planned.tag)?.forged === false);
+                && (planned.isHonest === true || seen.honest.includes(planned.tag) || judged.of(ip).get(planned.tag)?.forged === false);
             if (isHonest && claim.hidden !== true) {
                 return { sent: false, spoofedBefore: false };
             }
             return { ...claim, sent: false, spoofedBefore: claim.spoofedBefore || forgedAt(ip, seen) };
         },
         note: async (ip, planned, verdict) => {
-            if (ip === undefined || planned.tag === undefined) {
+            const tag = planned.tag;
+            if (ip === undefined || tag === undefined) {
                 return;
             }
             const key = await keyOf(ip);
             let late: Promise<string | undefined> | undefined;
             const stored = await read(key, waitMs, warn, { onLate: (pending) => { late = pending; } });
             const seen = recall(ip, stored);
-            const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, planned.tag])] : seen.forged;
-            const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, planned.tag])];
+            const forged = verdict === 'spoofed' ? [...new Set([...seen.forged, tag])] : seen.forged;
+            const honest = verdict === undefined ? seen.honest : [...new Set([...seen.honest, tag])];
             const next: Seen = {
-                agents: [...new Set([...seen.agents, planned.tag])],
-                honest: honest.filter((tag) => !forged.includes(tag)),
+                agents: [...new Set([...seen.agents, tag])],
+                honest: honest.filter((one) => !forged.includes(one)),
                 forged: forged,
                 until: seen.until,
             };
@@ -173,7 +175,7 @@ export function crawlerClaims(
             }
             remember(ip, next);
             if (verdict !== undefined) {
-                judged.note(ip, planned.tag, forged.includes(planned.tag));
+                judged.note(ip, tag, forged.includes(tag));
             }
             if (stored !== undefined) {
                 await save(key, next, stored);
@@ -186,7 +188,13 @@ export function crawlerClaims(
                     if (slow !== undefined) {
                         // What this copy remembers can be gone by now, or have grown.
                         const whole = merged(next, recall(ip, slow));
+                        if (same(whole, slow)) {
+                            whole.until = slow.until;
+                        }
                         remember(ip, whole);
+                        if (whole.forged.includes(tag)) {
+                            judged.note(ip, tag, true);
+                        }
                         await save(key, whole, slow);
                     }
                 }).catch((err: unknown) => {

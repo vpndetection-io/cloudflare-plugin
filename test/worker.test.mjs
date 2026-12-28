@@ -673,6 +673,25 @@ describe('signals', () => {
         assert.equal(await claims(turned, 70), 403);
     });
 
+    test('an agent another copy found honest is let in where the cache says so once and then stops answering', async () => {
+        const honest = 'price-watch-bot/1.0';
+        const [tag, forged] = [honest, 'GPTBot/1'].map((agent) => createHash('sha256').update(agent).digest('hex').slice(0, 16));
+        const record = JSON.stringify({ agents: [tag, forged], honest: [tag], forged: [forged], until: Date.now() + 24 * 3_600_000 });
+        stub = freshStub();
+        const claims = await clocked(`let late = 0;
+            Object.defineProperty(globalThis, 'caches', { value: { default: {
+                match: (key) => {
+                    if (minutes < 70 || !key.url.includes('/__agents/')) { return Promise.resolve(undefined); }
+                    return late++ === 0 ? Promise.resolve(new Response('${record}')) : new Promise(() => {});
+                },
+                put: async () => {},
+            } } });`);
+        for (const name of ['a', 'b', 'c', 'd', 'e']) {
+            await claims(`${name}-monitor-bot`, 62);
+        }
+        assert.equal(await claims(honest, 70), 200);
+    });
+
     test('what a slow cache knows of an address is remembered once it answers', async () => {
         const tags = [1, 2, 3, 4].map((i) => createHash('sha256').update(`GPTBot/1.${i}`).digest('hex').slice(0, 16));
         const record = JSON.stringify({ agents: tags, honest: [], forged: tags, until: Date.now() + 3_600_000 });
@@ -798,7 +817,7 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/..%2Fadmin', '/webhooks/..%2fadmin', '/webhooks/..;/admin', '/webhooks/..%5Cadmin',
             '/webhooks/%2e%2e%2Fadmin', '/webhooks/..%3B/admin', '/webhooks/../admin', '/webhooks/..%252Fadmin',
             '/webhooks/%2e%09%2e/admin', '/webhooks/..%00/admin', '/webhooks/..%00x', '/webhooks/.%09.%00x', '/webhooks/..%3f',
-            '/webhooks/%252e%252e%00x', '/webhooks/%2%00e%2%00e%00x', '/webhooks/..%20x',
+            '/webhooks/%252e%252e%00x', '/webhooks/%2%00e%2%00e%00x', '/webhooks/..%20x', '/webhooks/..%7f/admin',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
