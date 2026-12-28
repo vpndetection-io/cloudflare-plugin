@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.6 - 2026-12-28
+
+### Fixes
+
+- Check a path that steps out of `ALLOW_PATHS` behind an encoded tab, space, NUL or `?`, such as `/webhooks/%2e%09%2e/admin`: it was let through with no lookup ([`d5948ed`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d5948ed68edf8c6e997c411ec6d52c4ec66339c7))
+- Tell a visitor who couldn't be looked up, with `FAIL_CLOSED` on, to try again in a minute. They read your `BLOCK_MESSAGE`, which is for the visitors you refuse ([`d5948ed`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d5948ed68edf8c6e997c411ec6d52c4ec66339c7))
+- Remember an address found forging a crawler, and a crawler found genuine, where the data center's cache is slow or stops answering ([`d5948ed`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d5948ed68edf8c6e997c411ec6d52c4ec66339c7)) ([`13e1716`](https://github.com/vpndetection-io/cloudflare-plugin/commit/13e17162c529e5627c7a2bc0de43291ff40ae6e5))
+- Never show a login typed into `VPNDETECTION_BASE_URL` on the setup page ([`d5948ed`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d5948ed68edf8c6e997c411ec6d52c4ec66339c7))
+
 ## 1.5.5 - 2026-12-27
 
 ### Fixes
