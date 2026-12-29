@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.10 - 2026-12-29
+
+### Fixes
+
+- Check more paths that can step out of `ALLOW_PATHS`, such as `/webhooks/..%ff/admin` or one with an invisible character between its dots. They were let through with no lookup, though some servers read `/admin` in them ([`33278e1`](https://github.com/vpndetection-io/cloudflare-plugin/commit/33278e16fcb30a773df5adc65d552c90595f1bc0)) ([`fe0c819`](https://github.com/vpndetection-io/cloudflare-plugin/commit/fe0c81970ca10aa1a9b0c16e8a13bd664e3bb577)) ([`d3b6da5`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d3b6da51ea4d615c8f010919b59653b726047c38))
+- Name a `VPNDETECTION_BASE_URL` with an `@` in its path as a wrong setting. The vpndetection library refuses one since 6.5.1, which the last release took, and no visitor was checked ([`33278e1`](https://github.com/vpndetection-io/cloudflare-plugin/commit/33278e16fcb30a773df5adc65d552c90595f1bc0))
+
 ## 1.5.9 - 2026-12-29
 
 ### Fixes
