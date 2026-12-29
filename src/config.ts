@@ -141,10 +141,14 @@ export function parseEnv(env: Env): Parsed {
 // a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one server and
 // the end of the path to another, so any number may stand between two characters and after the last.
 const DOTS = /(?:^|[/\\])\0*\.\0*\.?\0*(?:[/\\;?#\0]|$)/;
+// A step up alone, for a text read more loosely: `\xc9. Dupont.pdf` with its stray byte out is no step in place, nor is
+// `50%if. b.pdf`, where `%if` is a slash to a decoder that counts on past F.
+const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)/;
 const ESCAPE = /%\0*([0-9a-f])\0*([0-9a-f])/gi;
 // `%c0%qf`, as an old decoder reads it that counts on past F.
 const LOOSE_ESCAPE = /%\0*([0-9a-z])\0*([0-9a-z])/gi;
-const WIDE_ESCAPE = /%\0*u((?:\0*[0-9a-f]){4})/gi;
+// Several together, since a character past U+FFFF is written as two.
+const WIDE_ESCAPES = /(?:%\0*u(?:\0*[0-9a-f]){4})+/gi;
 
 // A character of UTF-8 past ASCII, in bytes that a NUL can stand between, and the bytes that are part of none.
 const LETTER = [
@@ -156,6 +160,8 @@ const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
 const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
 // The first byte of a character with another's behind it, which a server may drop: `%c0%c0%ae` is a dot too.
 const LONE_LEADS = /[\xc0-\xff]\0*(?=[\xc0-\xff])/g;
+// The bytes that UTF-8 never had a use for, which one may drop too: `%c0%ff%ae`.
+const UNUSED = /[\xf5-\xf7\xfe\xff]/g;
 
 // ASCII in more bytes of UTF-8 than it takes, `%c0%ae`, as a server reads it that checks neither the length nor that the
 // later bytes are later bytes: `%e0%40%ae` is a dot too.
@@ -182,10 +188,10 @@ function lookAlike(letter: string): string {
 }
 
 /** A text with each `%u002e` and each look-alike put as the character it stands for. */
-function fold(text: string, wide: (code: number) => string): string {
+function fold(text: string, wide: (codes: number[]) => string): string {
     // A run of characters that show nothing is one of NULs by now, and OVERLONG would try each way of sharing it out.
     return shorten(text
-        .replace(WIDE_ESCAPE, (_, hex: string) => wide(parseInt(hex.replaceAll('\0', ''), 16)))
+        .replace(WIDE_ESCAPES, (found) => wide(found.replaceAll('\0', '').slice(2).split(/%u/i).map((hex) => parseInt(hex, 16))))
         .replace(LETTERS, lookAlike));
 }
 
@@ -203,8 +209,8 @@ function utf8(text: string): string {
 }
 
 // `%u00af`, which one server writes in UTF-8 and another cuts to a byte.
-const asLetter = (code: number) => utf8(String.fromCharCode(code));
-const asByte = (code: number) => String.fromCharCode(code & 0xff);
+const asLetters = (codes: number[]) => utf8(String.fromCharCode(...codes));
+const asBytes = (codes: number[]) => String.fromCharCode(...codes.map((code) => code & 0xff));
 
 /** Text with each control character, space and DEL as a NUL. */
 function blank(text: string): string {
@@ -216,9 +222,8 @@ function shorten(text: string): string {
     return text.replace(/\0{7,}/g, '\0'.repeat(6));
 }
 
-// The most of a path that is read, and of all its readings together, each counted as 64 characters at least.
-const LONGEST = 4096;
-const WORK = 8 * LONGEST;
+// The most of a path's readings that is gone through together, in characters, each counted as 64 at least.
+const WORK = 32_768;
 const ROUNDS = 6;
 
 /**
@@ -232,30 +237,33 @@ function leadsOut(rest: string): boolean {
     if (/^[!-$&-~]*$/.test(rest)) {
         return DOTS.test(rest);
     }
-    if (rest.length > LONGEST) {
-        return true;
-    }
     // A platform hands over a path's raw bytes as they are or as characters.
-    let texts = [rest.replace(/[^\0-\xff]/gu, utf8)];
-    const seen = new Set(texts);
+    let texts: [string, RegExp][] = [[rest.replace(/[^\0-\xff]+/gu, utf8), DOTS]];
+    const seen = new Set<string>();
     let work = 0;
     for (let round = 0; round < ROUNDS; round++) {
-        const next: string[] = [];
-        for (const text of texts.map(shorten)) {
+        const next: [string, RegExp][] = [];
+        for (const [long, pattern] of texts) {
+            const text = shorten(long);
             work += Math.max(text.length, 64);
             if (work > WORK) {
                 return true;
             }
-            for (const read of readings(text)) {
-                if (DOTS.test(read)) {
+            for (const [read, step] of readings(text, pattern)) {
+                if (step.test(read)) {
                     return true;
                 }
-                for (const digits of [ESCAPE, LOOSE_ESCAPE]) {
+                // Without a percent sign, no later round reads it any other way.
+                if (!read.includes('%')) {
+                    continue;
+                }
+                for (const [digits, then] of [[ESCAPE, step], [LOOSE_ESCAPE, STEP_UP]] as const) {
                     const decoded = read.replace(digits, (_, high: string, low: string) =>
-                        asByte(parseInt(high, 36) * 16 + parseInt(low, 36)));
-                    if (!seen.has(decoded)) {
-                        seen.add(decoded);
-                        next.push(decoded);
+                        asBytes([parseInt(high, 36) * 16 + parseInt(low, 36)]));
+                    const key = `${then === DOTS ? '1' : '2'}${decoded}`;
+                    if (decoded !== text && !seen.has(key) && !seen.has(`1${decoded}`)) {
+                        seen.add(key);
+                        next.push([decoded, then]);
                     }
                 }
             }
@@ -269,23 +277,27 @@ function leadsOut(rest: string): boolean {
 }
 
 /**
- * The ways that servers read a text before they decode it. One folds what the next takes as it stands, or drops a byte that
- * the next keeps. It is folded with its control characters too, since `%c1%1c` is a backslash whose second byte is one, and
- * they stay in for the next round, where the first byte may only then be decoded.
+ * The ways that servers read a text before they decode it, each with the pattern of a step out in it. One folds what the
+ * next takes as it stands, or drops a byte that the next keeps. It is folded with its control characters too, since `%c1%1c`
+ * is a backslash whose second byte is one, and they stay in for the next round, where the first byte may only then be
+ * decoded.
  */
-function readings(text: string): Set<string> {
+function readings(text: string, step: RegExp): Map<string, RegExp> {
     const plain = shorten(blank(text));
     const reads = new Set([text, plain]);
-    for (const start of new Set([text, plain, text.replace(LONE_LEADS, '\0')])) {
-        for (const folded of [fold(start, asLetter), fold(start, asByte)]) {
+    for (const start of new Set([text, plain, text.replace(LONE_LEADS, '\0'), text.replace(UNUSED, '\0')])) {
+        for (const folded of [fold(start, asLetters), fold(start, asBytes)]) {
             reads.add(folded).add(cutShort(folded));
         }
     }
-    for (const read of [...reads]) {
-        const blanked = shorten(blank(read));
-        reads.add(blanked).add(blanked.replace(STRAYS, (_, letter?: string) => letter ?? '\0'));
+    const steps = new Map([...reads].flatMap((read) => [read, shorten(blank(read))]).map((read) => [read, step]));
+    for (const read of [...steps.keys()]) {
+        const strayless = read.replace(STRAYS, (_, letter?: string) => letter ?? '');
+        if (!steps.has(strayless)) {
+            steps.set(strayless, STEP_UP);
+        }
     }
-    return reads;
+    return steps;
 }
 
 /**
