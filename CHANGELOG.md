@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.9 - 2026-12-29
+
+### Fixes
+
+- Take vpndetection 6.5.1, which refuses a base URL that has an `@` past its host ([`ceb20ee`](https://github.com/vpndetection-io/cloudflare-plugin/commit/ceb20ee5c062292ba58cc5330e1207677906585d))
+
 ## 1.5.8 - 2026-12-28
 
 ### Fixes
