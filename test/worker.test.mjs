@@ -874,7 +874,15 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/%e2%80%a5/admin', '/webhooks/..%e2%88%95admin', '/webhooks/%ef%b9%92%ef%b9%92/admin', '/webhooks/..%ef%bc%852fadmin',
             '/webhooks/%ef%b8%b0/admin', '/webhooks/%25%ef%bc%92e%25%ef%bc%92e/admin', '/webhooks/..%c2%a5admin',
             '/webhooks/..%ef%bc%9b/admin', '/webhooks/..%cd%be/admin', '/webhooks/%e0%00%ae%e0%00%ae/admin',
-            '/webhooks/..%uff0fadmin',
+            '/webhooks/..%uff0fadmin', '/webhooks/..%e0%2580%25afadmin', '/webhooks/..%25e0%80%afadmin',
+            '/webhooks/..%f8%80%80%80%afadmin', '/webhooks/..%fc%80%80%80%80%afadmin', '/webhooks/%c%000%ae%c0%ae/admin',
+            '/webhooks/..%c1%1cadmin', '/webhooks/x%c1%1c..%c1%1c..%c1%1cadmin', '/webhooks/%f0%00%00%ae%f0%00%00%ae/admin',
+            '/webhooks/%e0%00%80%ae%e0%00%80%ae/admin', '/webhooks/.%ff./admin', '/webhooks/..%ff/admin', '/webhooks/.%c2./admin',
+            '/webhooks/..%ef%00%bc%8fadmin', '/webhooks/..%u00a5admin', '/webhooks/..%c0%qfadmin', '/webhooks/%c0%qe%c0%qe/admin',
+            '/webhooks/..%ef%b8%94/admin', '/webhooks/%25%c2%b2e%25%c2%b2e/admin', '/webhooks/%ef%bc%85u002e%ef%bc%85u002e/admin',
+            '/webhooks/..%ef%bf%a5admin', '/webhooks/%252525252e%252525252e/admin',
+            '/webhooks/..%u00c0%u00afadmin', '/webhooks/..%u012fadmin', '/webhooks/..%e0%80%qfadmin', '/webhooks/%1u%1u/admin',
+            '/webhooks/.%ed%a0%80./admin', '/webhooks/.%f4%90%80%80./admin', '/webhooks/.%c2%00%af./admin', '/webhooks/.%e2%80%8b./admin', '/webhooks/.%c2%ad./admin',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
@@ -888,6 +896,8 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/50%ef%bc%85.pdf', '/webhooks/2026%ef%bc%8f12.pdf', '/webhooks/1%e2%81%842.png',
             '/webhooks/%ef%bc%91%ef%bc%8e%e3%81%af.pdf', '/webhooks/f%FCr', '/webhooks/voil%E0', '/webhooks/sch%f6n',
             '/webhooks/100%25%20feedback.pdf', '/webhooks/5%c2%a5.html',
+            '/webhooks/%c2%bd.pdf', '/webhooks/%E0%20la%20carte.pdf', '/webhooks/%C0%20propos.pdf',
+            '/webhooks/.well-known/x', '/webhooks/r%25C3%25A9sum%25C3%25A9.pdf', '/webhooks/caf%25E9.pdf',
         ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 200, `${path} leads nowhere else`);
         }
@@ -1252,6 +1262,13 @@ describe('setup page', () => {
             assert.match(body, /VPNDETECTION_BASE_URL holds a user name or a password/, url);
             assert.doesNotMatch(body, /secret/, url);
         }
+    });
+
+    test('a base URL with an @ in its path is named, since the client refuses it and every visitor would pass', async () => {
+        stub = freshStub();
+        const mf = await worker({ VPNDETECTION_BASE_URL: 'https://example.com/@us/api' });
+        const body = await (await mf.dispatchFetch(`${SETUP}/`, { headers: BROWSER })).text();
+        assert.match(body, /VPNDETECTION_BASE_URL has an @ in its path/);
     });
 
     test('it says why the reader\'s lookup failed when the organization\'s full lookups are used', async () => {

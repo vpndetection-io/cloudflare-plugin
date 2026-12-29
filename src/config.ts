@@ -66,6 +66,9 @@ const schema = z.object({
         if (holdsLogin(v)) {
             return fail('holds a user name or a password, which a lookup cannot send');
         }
+        if (v.includes('@')) {
+            return fail('has an @ in its path, which a lookup cannot send');
+        }
         return /^https?:\/\/[^/\s]+/.test(v) ? v : fail(`is "${v}", not an http or https URL`);
     }),
     BLOCK: field((v, fail) => split(v).map((e) => {
@@ -135,65 +138,110 @@ export function parseEnv(env: Env): Parsed {
 }
 
 // A step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with the marks
-// a path itself ends at. A NUL stands here for any control character, space or DEL: nothing to one server and the end of the
-// path to another, so it may stand between any two characters and after the last.
-const DOTS = /(?:^|[/\\])\0?\.\0?\.?\0?(?:[/\\;?#\0]|$)/;
-const ESCAPE = /%\0?([0-9a-f])\0?([0-9a-f])/gi;
-const WIDE_ESCAPE = /%\0?u((?:\0?[0-9a-f]){4})/gi;
+// a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one server and
+// the end of the path to another, so any number may stand between two characters and after the last.
+const DOTS = /(?:^|[/\\])\0*\.\0*\.?\0*(?:[/\\;?#\0]|$)/;
+const ESCAPE = /%\0*([0-9a-f])\0*([0-9a-f])/gi;
+// `%c0%qf`, as an old decoder reads it that counts on past F.
+const LOOSE_ESCAPE = /%\0*([0-9a-z])\0*([0-9a-z])/gi;
+const WIDE_ESCAPE = /%\0*u((?:\0*[0-9a-f]){4})/gi;
 
-// The characters that NFKC or Windows folds to ASCII, in UTF-8's bytes, beside the full-width ones.
-const LOOK_ALIKES: Record<string, string> = {
-    '\xe2\x80\xa4': '.', '\xe2\x80\xa5': '..', '\xef\xb8\xb0': '..', '\xef\xb9\x92': '.',
-    '\xe2\x81\x84': '/', '\xe2\x88\x95': '/', '\xe2\x88\x96': '\\', '\xef\xb9\xa8': '\\', '\xc2\xa5': '\\', '\xe2\x82\xa9': '\\',
-    '\xcd\xbe': ';', '\xef\xb9\x94': ';', '\xef\xb9\x96': '?', '\xef\xb9\x9f': '#', '\xef\xb9\xaa': '%',
-};
-const LOOK_ALIKE = new RegExp(Object.keys(LOOK_ALIKES).join('|'), 'g');
-const FULL_WIDTH = /\xef(?:\xbc([\x81-\xbf])|\xbd([\x80-\x9e]))/g;
+// A character of UTF-8 past ASCII, in bytes that a NUL can stand between, and the bytes that are part of none.
+const LETTER = [
+    '[\\xc2-\\xdf]N[\\x80-\\xbf]', '\\xe0N[\\xa0-\\xbf]N[\\x80-\\xbf]', '\\xedN[\\x80-\\x9f]N[\\x80-\\xbf]',
+    '[\\xe1-\\xec\\xee\\xef]N[\\x80-\\xbf]N[\\x80-\\xbf]', '\\xf0N[\\x90-\\xbf]N[\\x80-\\xbf]N[\\x80-\\xbf]',
+    '[\\xf1-\\xf3]N[\\x80-\\xbf]N[\\x80-\\xbf]N[\\x80-\\xbf]', '\\xf4N[\\x80-\\x8f]N[\\x80-\\xbf]N[\\x80-\\xbf]',
+].join('|');
+const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
+const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
 
 // ASCII in more bytes of UTF-8 than it takes, `%c0%ae`, as a server reads it that checks neither the length nor that the
 // later bytes are later bytes: `%e0%40%ae` is a dot too.
-const NONE = '\\0?[\\0@\\x80\\xc0]';
-const HIGH = '\\0?([\\0\\x01@A\\x80\\x81\\xc0\\xc1])';
+const NONE = '\\0*[\\0@\\x80\\xc0]';
+const HIGH = '\\0*([\\0\\x01@A\\x80\\x81\\xc0\\xc1])';
 const OVERLONG = new RegExp(
-    `(?:([\\xc0\\xc1])|\\xe0${HIGH}|\\xf0${NONE}${HIGH}|\\xf8(?:${NONE}){2}${HIGH}|\\xfc(?:${NONE}){3}${HIGH})\\0?([^\\0])`, 'g');
+    `(?:([\\xc0\\xc1])|\\xe0${HIGH}|\\xf0${NONE}${HIGH}|\\xf8(?:${NONE}){2}${HIGH}|\\xfc(?:${NONE}){3}${HIGH})\\0*([^\\0])`, 'g');
+
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
+// What Windows reads as a slash or a backslash, beside what NFKC does.
+const SLASHES: Record<string, string> = { '\u2044': '/', '\u2215': '/', '\u2216': '\\', '\u00a5': '\\', '\u20a9': '\\' };
+
+// Characters that show nothing, which a server may drop.
+const UNSEEN = /^[\p{Default_Ignorable_Code_Point}\x80-\x9f]$/u;
+
+/** The ASCII that some server reads a look-alike as, the full-width dot say, or the character as it stands. */
+function lookAlike(letter: string): string {
+    const character = UTF8.decode(Uint8Array.from(letter.replaceAll('\0', ''), (byte) => byte.charCodeAt(0)));
+    if (UNSEEN.test(character)) {
+        return '\0';
+    }
+    const ascii = character.normalize('NFKC').replace(/[\u2044\u2215\u2216\u00a5\u20a9]/g, (slash) => SLASHES[slash] ?? slash);
+    return /^[\0-\x7f]+$/.test(ascii) ? ascii : letter;
+}
 
 /** A path with every odd spelling of an ASCII character that some server still reads as one put as that character. */
-function fold(text: string): string {
+function fold(text: string, wide: (code: number) => string): string {
     return text
-        .replace(WIDE_ESCAPE, (_, hex: string) => bytes(String.fromCharCode(parseInt(hex.replaceAll('\0', ''), 16))))
-        .replace(LOOK_ALIKE, (found) => LOOK_ALIKES[found] ?? found)
-        .replace(FULL_WIDTH, (_, low?: string, high?: string) =>
-            String.fromCharCode(low === undefined ? high!.charCodeAt(0) - 0x20 : low.charCodeAt(0) - 0x60))
+        .replace(WIDE_ESCAPE, (_, hex: string) => wide(parseInt(hex.replaceAll('\0', ''), 16)))
+        .replace(LETTERS, lookAlike)
         .replace(OVERLONG, (_, ...found: (string | undefined)[]) => {
             const high = found.slice(0, 5).find((byte) => byte !== undefined)!;
             return String.fromCharCode((high.charCodeAt(0) & 1) << 6 | found[5]!.charCodeAt(0) & 0x3f);
         });
 }
 
-/** Text with each character past `\xff` as its bytes in UTF-8, since a platform hands over a path's raw ones either way. */
-function bytes(text: string): string {
-    return text.replace(/[^\0-\xff]/gu, (character) => String.fromCharCode(...new TextEncoder().encode(character)));
+/** Text as its bytes in UTF-8, a character each. */
+function utf8(text: string): string {
+    return String.fromCharCode(...new TextEncoder().encode(text));
 }
+
+// `%u00af`, which one server writes in UTF-8 and another cuts to a byte.
+const asLetter = (code: number) => utf8(String.fromCharCode(code));
+const asByte = (code: number) => String.fromCharCode(code & 0xff);
+
+/** Text with each control character, space and DEL as a NUL. */
+function blank(text: string): string {
+    return text.replace(/[\0- \x7f]/g, '\0');
+}
+
+/** No more NULs in a row than a character has bytes, or a pattern that skips them tries each way of sharing them out. */
+function shorten(text: string): string {
+    return text.replace(/\0{7,}/g, '\0'.repeat(6));
+}
+
+const LONGEST = 4096;
+const ROUNDS = 6;
+const READINGS = 32;
 
 /**
  * Whether what follows an allowed path can lead out of it: `/webhooks/..%2Fadmin` is `/admin` to many servers, and
  * `/webhooks/..%252Fadmin` where a proxy and an app each decode it once. An escape that hides no step is let be, and so is
- * a look-alike in a file's name.
+ * a look-alike or a stray byte in a file's name. A path too long or too tangled to read through counts as leading out.
  */
 function leadsOut(rest: string): boolean {
-    let texts = [bytes(rest)];
-    for (let round = 0; round < 4; round++) {
+    // A platform hands over a path's raw bytes as they are or as characters.
+    let texts = [rest.replace(/[^\0-\xff]/gu, utf8)];
+    let readings = 0;
+    for (let round = 0; round < ROUNDS && rest.length <= LONGEST && readings + texts.length <= READINGS; round++) {
+        readings += texts.length;
         const next = new Set<string>();
-        for (const blanked of texts) {
-            const text = blanked.replace(/[\0- \x7f]+/g, '\0');
-            // One server folds what the next takes as it stands, so both readings go on.
-            for (const read of new Set([text, fold(text)])) {
-                if (DOTS.test(read)) {
-                    return true;
-                }
-                const decoded = read.replace(ESCAPE, (_, high: string, low: string) => String.fromCharCode(parseInt(high + low, 16)));
-                if (decoded !== text) {
-                    next.add(decoded);
+        for (const text of texts.map(shorten)) {
+            const plain = shorten(blank(text));
+            // One server folds what the next takes as it stands, or drops a byte that the next keeps, so all of them go on.
+            // Folded before the blanks as well: `%c1%1c` is a backslash whose second byte is a control character.
+            const reads = [plain, fold(text, asLetter), fold(text, asByte), fold(plain, asLetter), fold(plain, asByte)];
+            for (const read of new Set(reads.map((each) => shorten(blank(each))))) {
+                for (const kept of new Set([read, read.replace(STRAYS, (_, letter?: string) => letter ?? '\0')])) {
+                    if (DOTS.test(kept)) {
+                        return true;
+                    }
+                    for (const digits of [ESCAPE, LOOSE_ESCAPE]) {
+                        const decoded = kept.replace(digits, (_, high: string, low: string) =>
+                            asByte(parseInt(high, 36) * 16 + parseInt(low, 36)));
+                        if (decoded !== plain) {
+                            next.add(decoded);
+                        }
+                    }
                 }
             }
         }
