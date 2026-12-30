@@ -67,7 +67,7 @@ const schema = z.object({
             return fail('holds a user name or a password, which a lookup cannot send');
         }
         if (v.includes('@')) {
-            return fail('has an @ in its path, which a lookup cannot send: write it as %40');
+            return fail('has an @ in its path, which a lookup cannot send');
         }
         return /^https?:\/\/[^/\s]+/.test(v) ? v : fail(`is "${v}", not an http or https URL`);
     }),
@@ -226,7 +226,7 @@ function utf8(text: string): string {
 // Half of a character past U+FFFF is no letter, and one may drop it.
 const asLetters = (codes: number[]) => utf8(String.fromCharCode(...codes).replace(/[\ud800-\udfff]/gu, '\0'));
 const asBytes = (codes: number[]) => String.fromCharCode(...codes.map((code) => code & 0xff));
-const asWholeBytes = (codes: number[]) => asBytes(codes.filter((code) => code < 0xd800 || code > 0xdfff));
+const asWholeBytes = (codes: number[]) => asBytes(codes.map((code) => code < 0xd800 || code > 0xdfff ? code : 0));
 
 /** Text with each control character, space and DEL as a NUL. */
 function blank(text: string): string {
@@ -330,7 +330,7 @@ export function isAllowed(settings: Settings, ip: string | undefined, url: strin
     const path = url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
     // Its last dots are judged with what follows, since `/files/.` begins `/files/..%00x` too.
     return settings.allowPaths.some((prefix) => path.startsWith(prefix)
-        && !leadsOut(path.slice(prefix.replace(/\/\.+$/, '/').length)))
+        && !leadsOut(path.slice(prefix.replace(/(\/|\\|%2f|%5c)(?:\.|%2e)+$/i, '$1').length)))
         || (ip !== undefined && inRanges(ip, settings.allowIps));
 }
 

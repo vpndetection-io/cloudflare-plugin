@@ -892,7 +892,7 @@ globalThis.fetch = async (input, init) => {
             // Half of a character past U+FFFF, both kinds of byte that a server may drop, and one it reads the path no further than.
             '/webhooks/.%ud841./admin', '/webhooks/%c0%c0%ff%ae%c0%c0%ff%ae/admin', '/webhooks/%c0%f8%ae%c0%f8%ae/admin',
             '/webhooks/%u00c0%u00c0%u00ae%u00c0%u00c0%u00ae/admin', '/webhooks/..%E9admin',
-            '/webhooks/%u00c0%ud841%u00ae%u00c0%ud841%u00ae/admin',
+            '/webhooks/%u00c0%ud841%u00ae%u00c0%ud841%u00ae/admin', '/webhooks/%u00c0%u00ae%u00c0%u00ae%ud841x',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
