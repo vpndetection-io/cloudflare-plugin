@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.11 - 2026-12-30
+
+### Fixes
+
+- Look up more paths that can step out of `ALLOW_PATHS`, such as `/webhooks/..%E9admin`. They were let through with no lookup, though some servers read `/admin` or its parent folder in them ([`29b0119`](https://github.com/vpndetection-io/cloudflare-plugin/commit/29b0119478da817a3c7ce97c2b1b81d2fabcf82d), [`83bff6d`](https://github.com/vpndetection-io/cloudflare-plugin/commit/83bff6d7f05051daeaa19876811344425204cf1f), [`d6c83c1`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d6c83c10374000236a66af0fc2927ffc0247f5e9))
+- Leave more ordinary names alone under `ALLOW_PATHS`. One such as `. notes.txt` or `5¥. Sale.pdf` was looked up, and its visitor could be refused ([`29b0119`](https://github.com/vpndetection-io/cloudflare-plugin/commit/29b0119478da817a3c7ce97c2b1b81d2fabcf82d), [`83bff6d`](https://github.com/vpndetection-io/cloudflare-plugin/commit/83bff6d7f05051daeaa19876811344425204cf1f), [`d6c83c1`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d6c83c10374000236a66af0fc2927ffc0247f5e9))
+
 ## 1.5.10 - 2026-12-29
 
 ### Fixes
