@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.13 - 2026-12-30
+
+### Fixes
+
+- Look up three more spellings of a path that can step out of `ALLOW_PATHS`, such as `/webhooks/.%80.%E9admin`. They were let through with no lookup, though some servers read the parent folder in them ([`00b5821`](https://github.com/vpndetection-io/cloudflare-plugin/commit/00b58214393de32df5805a6c14d5104bbbf757fb), [`656dff8`](https://github.com/vpndetection-io/cloudflare-plugin/commit/656dff8f8e5ba50189f1ab36f0a39e60f698b6fa))
+- Leave names of emoji written as `%ud83d%ude00` alone under `ALLOW_PATHS`. One such as `😀.😀.😀x.pdf` was looked up, and its visitor could be refused ([`00b5821`](https://github.com/vpndetection-io/cloudflare-plugin/commit/00b58214393de32df5805a6c14d5104bbbf757fb), [`656dff8`](https://github.com/vpndetection-io/cloudflare-plugin/commit/656dff8f8e5ba50189f1ab36f0a39e60f698b6fa))
+- Take a `VPNDETECTION_BASE_URL` with an empty login, such as `https://@api.example.com`. It was refused as one with an `@` in its path ([`00b5821`](https://github.com/vpndetection-io/cloudflare-plugin/commit/00b58214393de32df5805a6c14d5104bbbf757fb), [`656dff8`](https://github.com/vpndetection-io/cloudflare-plugin/commit/656dff8f8e5ba50189f1ab36f0a39e60f698b6fa))
+
 ## 1.5.12 - 2026-12-30
 
 ### Fixes
