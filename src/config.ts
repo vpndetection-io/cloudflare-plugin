@@ -160,9 +160,12 @@ const LETTER = [
 ].join('|');
 const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
 const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
-// A step up with a stray byte behind it, which a server may read the path no further than. Each is marked, the later byte of
-// a character apart from a first one, since `.\x80.\xe9` may lose the one between its dots and end at the other.
-const CUT_STEP = /((?:^|[/\\])[\0\u0101]*\.[\0\u0101]*\.[\0\u0101]*)[\u0100\u0101]/g;
+// A step up with a stray byte behind it, which a server may read the path no further than. Each is marked by its kind, since
+// `.\x80.\xe9` may lose the one between its dots and end at the other: a first byte, a later one, and half of a character
+// past U+FFFF.
+const [FIRST, LATER, HALF] = ['\u0100', '\u0101', '\u0102'];
+const MARKS = /[\u0100-\u0102]/g;
+const CUT_STEP = /(^|[/\\])([\0\u0100-\u0102]*)\.([\0\u0100-\u0102]*)\.\0*([\u0100-\u0102])/g;
 // The first byte of a character with another's behind it, which a server may drop: `%c0%c0%ae` is a dot too.
 const LONE_LEADS = /[\xc0-\xff]\0*(?=[\xc0-\xff])/g;
 // The bytes that UTF-8 never had a use for, which one may drop too: `%c0%ff%ae`. And with them those of its five and six
@@ -174,7 +177,7 @@ const UNUSED = [/[\xf5-\xf7\xfe\xff]/g, /[\xf5-\xff]/g];
 const NONE = '\\0*[\\0@\\x80\\xc0]';
 const HIGH = '\\0*([\\0\\x01@A\\x80\\x81\\xc0\\xc1])';
 const OVERLONG = new RegExp(
-    `(?:([\\xc0\\xc1])|\\xe0${HIGH}|\\xf0${NONE}${HIGH}|\\xf8(?:${NONE}){2}${HIGH}|\\xfc(?:${NONE}){3}${HIGH})\\0*([^\\0])`, 'g');
+    `(?:([\\xc0\\xc1])|\\xe0${HIGH}|\\xf0${NONE}${HIGH}|\\xf8(?:${NONE}){2}${HIGH}|\\xfc(?:${NONE}){3}${HIGH})[\\0\\u0102]*([^\\0\\u0102])`, 'g');
 
 const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 // What Windows reads as a slash or a backslash, beside what NFKC does.
@@ -199,10 +202,10 @@ function widen(text: string, wide: (codes: number[]) => string): string {
         wide(found.replaceAll('\0', '').slice(2).split(/%u/i).map((hex) => parseInt(hex, 16)))));
 }
 
-/** A text as it stands, and without the bytes that a server may drop. */
+/** A text as it stands, and without the bytes that a server may drop. None leaves a NUL, since what's dropped ends nothing. */
 function dropped(text: string): Set<string> {
-    const texts = [text, ...UNUSED.map((bytes) => text.replace(bytes, '\0'))];
-    return new Set(texts.flatMap((each) => [each, each.replace(LONE_LEADS, '\0')]).map(shorten));
+    const texts = [text, ...UNUSED.map((bytes) => text.replace(bytes, ''))];
+    return new Set(texts.flatMap((each) => [each, each.replace(LONE_LEADS, '')]).map(shorten));
 }
 
 /** A text with each look-alike put as the character it is taken for. */
@@ -219,6 +222,17 @@ function cutShort(text: string): string {
     });
 }
 
+/**
+ * A marked text with each cut step ended where a server may end it. A server that ends at one kind of stray byte drops none of
+ * that kind, so a name whose initials are all of one, `\xc9.\xc9.\xc9tude.pdf`, is no step.
+ */
+function cutSteps(marked: string): string {
+    return marked.replace(CUT_STEP, (found: string, slash: string, before: string, between: string, end: string) => {
+        const isName = [before, between].every((part) => part.includes(end) && !/[^\0]/.test(part.replaceAll(end, '')));
+        return isName ? found : `${slash}..\0`;
+    });
+}
+
 /** Text as its bytes in UTF-8, a character each. */
 function utf8(text: string): string {
     return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join('');
@@ -230,6 +244,8 @@ const paired = (codes: number[]) => String.fromCharCode(...codes).replace(/[\ud8
 const asLetters = (codes: number[]) => utf8(paired(codes));
 const asBytes = (codes: number[]) => String.fromCharCode(...codes.map((code) => code & 0xff));
 const asWholeBytes = (codes: number[]) => asBytes(paired(codes).split('').map((half) => half.charCodeAt(0)));
+// Where each half is decoded alone, one may drop both.
+const asHalves = (codes: number[]) => codes.map((code) => code < 0xd800 || code > 0xdfff ? asBytes([code]) : HALF).join('');
 
 /** Text with each control character, space and DEL as a NUL. */
 function blank(text: string): string {
@@ -307,16 +323,15 @@ function leadsOut(rest: string): boolean {
 function readings(text: string, step: RegExp): Map<string, RegExp> {
     const plain = shorten(blank(text));
     const reads = new Set([text, plain]);
-    const wide = [text, plain].flatMap((each) => [each, ...[asLetters, asBytes, asWholeBytes].map((as) => widen(each, as))]);
+    const wide = [text, plain].flatMap((each) => [each, ...[asLetters, asBytes, asWholeBytes, asHalves].map((as) => widen(each, as))]);
     for (const start of new Set([...new Set(wide)].flatMap((each) => [...dropped(each)]))) {
         const folded = fold(start);
         reads.add(folded).add(cutShort(folded));
     }
     const steps = new Map([...reads].flatMap((read) => [read, shorten(blank(read))]).map((read) => [read, step]));
     for (const read of [...steps.keys()]) {
-        const marked = read.replace(STRAYS, (byte, letter?: string) => letter ?? (byte < '\xc0' ? '\u0101' : '\u0100'));
-        // Between and before the dots a stray byte is dropped alone: `\xc9.\xc9.\xc9tude.pdf` is a name.
-        const strayless = shorten(marked.replace(CUT_STEP, '$1\0').replace(/[\u0100\u0101]/g, ''));
+        const marked = read.replace(STRAYS, (byte, letter?: string) => letter ?? (byte < '\xc0' ? LATER : FIRST));
+        const strayless = shorten(cutSteps(marked).replace(MARKS, ''));
         if (!steps.has(strayless)) {
             steps.set(strayless, STEP_UP);
         }
