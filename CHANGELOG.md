@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.12 - 2026-12-30
+
+### Fixes
+
+- Take wrangler 4.177.0, which installs 34 packages fewer ([`08f8c07`](https://github.com/vpndetection-io/cloudflare-plugin/commit/08f8c07eb488535761f885c10dccba6b96d3093b))
+
 ## 1.5.11 - 2026-12-30
 
 ### Fixes
