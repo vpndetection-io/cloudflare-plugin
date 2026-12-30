@@ -893,6 +893,7 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/.%ud841./admin', '/webhooks/%c0%c0%ff%ae%c0%c0%ff%ae/admin', '/webhooks/%c0%f8%ae%c0%f8%ae/admin',
             '/webhooks/%u00c0%u00c0%u00ae%u00c0%u00c0%u00ae/admin', '/webhooks/..%E9admin',
             '/webhooks/%u00c0%ud841%u00ae%u00c0%ud841%u00ae/admin', '/webhooks/%u00c0%u00ae%u00c0%u00ae%ud841x',
+            '/webhooks/.%80.%E9admin', '/webhooks/%80..%E9admin', '/webhooks/..%80admin',
         ]) {
             const { response, origin } = await visit(mf, VPN, path);
             assert.equal(response.status, 403, path);
@@ -913,6 +914,7 @@ globalThis.fetch = async (input, init) => {
             `/webhooks/${'a'.repeat(5000)}`,
             '/webhooks/.%E9t%E9/x.pdf', '/webhooks/%C9.%20Dupont.pdf', '/webhooks/50%25if.%20b.pdf',
             '/webhooks/%C0.%C1.%C8.pdf', '/webhooks/%C9.%C9.%C9tude.pdf',
+            '/webhooks/%ud83d%ude00.%ud83d%ude00.%ud83d%ude00x.pdf',
             '/webhooks/5%C2%A5.%20Sale.pdf', '/webhooks/.%20notes.txt', '/webhooks/%u042E%u0410%u0420.pdf',
             `/webhooks/${'aB3-'.repeat(1500)}%3D%3D`,
             `/webhooks/${'d%25E9j%25E0%2520vu%2520%25u20AC%2520'.repeat(12)}.pdf`,

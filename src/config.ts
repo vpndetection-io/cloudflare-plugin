@@ -1,3 +1,4 @@
+import { VPNDetection } from 'vpndetection';
 import { Address4, Address6 } from 'ip-address';
 import * as z from 'zod/mini';
 
@@ -66,7 +67,7 @@ const schema = z.object({
         if (holdsLogin(v)) {
             return fail('holds a user name or a password, which a lookup cannot send');
         }
-        if (v.includes('@')) {
+        if (v.includes('@') && !isTaken(v)) {
             return fail('has an @ in its path, which a lookup cannot send');
         }
         return /^https?:\/\/[^/\s]+/.test(v) ? v : fail(`is "${v}", not an http or https URL`);
@@ -159,8 +160,9 @@ const LETTER = [
 ].join('|');
 const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
 const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
-// A step up with a stray byte behind it, marked, which a server may read the path no further than.
-const CUT_STEP = /((?:^|[/\\])\0*\.\0*\.\0*)\u0100/g;
+// A step up with a stray byte behind it, which a server may read the path no further than. Each is marked, the later byte of
+// a character apart from a first one, since `.\x80.\xe9` may lose the one between its dots and end at the other.
+const CUT_STEP = /((?:^|[/\\])[\0\u0101]*\.[\0\u0101]*\.[\0\u0101]*)[\u0100\u0101]/g;
 // The first byte of a character with another's behind it, which a server may drop: `%c0%c0%ae` is a dot too.
 const LONE_LEADS = /[\xc0-\xff]\0*(?=[\xc0-\xff])/g;
 // The bytes that UTF-8 never had a use for, which one may drop too: `%c0%ff%ae`. And with them those of its five and six
@@ -224,9 +226,10 @@ function utf8(text: string): string {
 
 // `%u00af`, which one server writes in UTF-8 and another cuts to a byte.
 // Half of a character past U+FFFF is no letter, and one may drop it.
-const asLetters = (codes: number[]) => utf8(String.fromCharCode(...codes).replace(/[\ud800-\udfff]/gu, '\0'));
+const paired = (codes: number[]) => String.fromCharCode(...codes).replace(/[\ud800-\udfff]/gu, '\0');
+const asLetters = (codes: number[]) => utf8(paired(codes));
 const asBytes = (codes: number[]) => String.fromCharCode(...codes.map((code) => code & 0xff));
-const asWholeBytes = (codes: number[]) => asBytes(codes.map((code) => code < 0xd800 || code > 0xdfff ? code : 0));
+const asWholeBytes = (codes: number[]) => asBytes(paired(codes).split('').map((half) => half.charCodeAt(0)));
 
 /** Text with each control character, space and DEL as a NUL. */
 function blank(text: string): string {
@@ -311,9 +314,9 @@ function readings(text: string, step: RegExp): Map<string, RegExp> {
     }
     const steps = new Map([...reads].flatMap((read) => [read, shorten(blank(read))]).map((read) => [read, step]));
     for (const read of [...steps.keys()]) {
-        const marked = read.replace(STRAYS, (_, letter?: string) => letter ?? '\u0100');
+        const marked = read.replace(STRAYS, (byte, letter?: string) => letter ?? (byte < '\xc0' ? '\u0101' : '\u0100'));
         // Between and before the dots a stray byte is dropped alone: `\xc9.\xc9.\xc9tude.pdf` is a name.
-        const strayless = shorten(marked.replace(CUT_STEP, '$1\0').replaceAll('\u0100', ''));
+        const strayless = shorten(marked.replace(CUT_STEP, '$1\0').replace(/[\u0100\u0101]/g, ''));
         if (!steps.has(strayless)) {
             steps.set(strayless, STEP_UP);
         }
@@ -328,9 +331,9 @@ function readings(text: string, step: RegExp): Map<string, RegExp> {
  */
 export function isAllowed(settings: Settings, ip: string | undefined, url: string): boolean {
     const path = url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
-    // Its last dots are judged with what follows, since `/files/.` begins `/files/..%00x` too.
+    // What stands behind its last slash is judged with what follows, since `/files/.` begins `/files/..%00x` too.
     return settings.allowPaths.some((prefix) => path.startsWith(prefix)
-        && !leadsOut(path.slice(prefix.replace(/(\/|\\|%2f|%5c)(?:\.|%2e)+$/i, '$1').length)))
+        && !leadsOut(path.slice(/^.*(?:[/\\]|%2f|%5c)/is.exec(prefix)?.[0].length ?? 0)))
         || (ip !== undefined && inRanges(ip, settings.allowIps));
 }
 
@@ -381,6 +384,15 @@ function field<T>(parse: (value: string, fail: (message: string) => never) => T,
         };
         return parse((raw ?? unset).trim(), fail);
     }));
+}
+
+/** Whether the VPNDetection library takes this base URL. It refuses one with an `@` past the host. */
+function isTaken(baseUrl: string): boolean {
+    try {
+        return Boolean(new VPNDetection({ apiKey: 'unused', baseUrl: baseUrl }));
+    } catch {
+        return false;
+    }
 }
 
 // A login in a base URL, with a slash in its password or no scheme in front too, so that no message repeats one. An `@` in a
