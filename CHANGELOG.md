@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.15 - 2026-12-31
+
+### Fixes
+
+- Check visitors even on a path in `ALLOW_PATHS` when `X-Original-URL` or `X-Rewrite-URL` can send them to another page. The check also covers four more ways to write a path that can leave the allowed folder. ([`eab721f`](https://github.com/vpndetection-io/cloudflare-plugin/commit/eab721fa0de7ed85014daffad97abadadd70d313))
+
 ## 1.5.14 - 2026-12-31
 
 ### Fixes
