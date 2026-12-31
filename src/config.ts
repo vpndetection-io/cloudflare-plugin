@@ -161,11 +161,11 @@ const LETTER = [
 const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
 const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
 // A step up with a stray byte behind it, which a server may read the path no further than. Each is marked by its kind, since
-// `.\x80.\xe9` may lose the one between its dots and end at the other: a first byte, a later one, and half of a character
-// past U+FFFF.
-const [FIRST, LATER, HALF] = ['\u0100', '\u0101', '\u0102'];
-const MARKS = /[\u0100-\u0102]/g;
-const CUT_STEP = /(^|[/\\])([\0\u0100-\u0102]*)\.([\0\u0100-\u0102]*)\.\0*([\u0100-\u0102])/g;
+// `.\x80.\xe9` may lose the one between its dots and end at the other: a first byte, a later one, half of a character past
+// U+FFFF, and one that no character starts with any more.
+const [FIRST, LATER, HALF, WASTE] = ['\u0100', '\u0101', '\u0102', '\u0103'];
+const MARKS = /[\u0100-\u0103]/g;
+const CUT_STEP = /(^|[/\\])([\0\u0100-\u0103]*)\.([\0\u0100-\u0103]*)\.\0*([\u0100-\u0103])/g;
 // The first byte of a character with another's behind it, which a server may drop: `%c0%c0%ae` is a dot too.
 const LONE_LEADS = /[\xc0-\xff]\0*(?=[\xc0-\xff])/g;
 // The bytes that UTF-8 never had a use for, which one may drop too: `%c0%ff%ae`. And with them those of its five and six
@@ -231,6 +231,13 @@ function cutSteps(marked: string): string {
         const isName = [before, between].every((part) => part.includes(end) && !/[^\0]/.test(part.replaceAll(end, '')));
         return isName ? found : `${slash}..\0`;
     });
+}
+
+function markOf(stray: string): string {
+    if (stray < '\xc0') {
+        return LATER;
+    }
+    return stray < '\xf5' ? FIRST : WASTE;
 }
 
 /** Text as its bytes in UTF-8, a character each. */
@@ -330,7 +337,7 @@ function readings(text: string, step: RegExp): Map<string, RegExp> {
     }
     const steps = new Map([...reads].flatMap((read) => [read, shorten(blank(read))]).map((read) => [read, step]));
     for (const read of [...steps.keys()]) {
-        const marked = read.replace(STRAYS, (byte, letter?: string) => letter ?? (byte < '\xc0' ? LATER : FIRST));
+        const marked = read.replace(STRAYS, (byte, letter?: string) => letter ?? markOf(byte));
         const strayless = shorten(cutSteps(marked).replace(MARKS, ''));
         if (!steps.has(strayless)) {
             steps.set(strayless, STEP_UP);
