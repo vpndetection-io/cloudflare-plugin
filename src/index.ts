@@ -86,7 +86,7 @@ async function handle(request: Request, env: Env): Promise<Response | Onward> {
         const outcome = await verify(request, ip, turnstile.secretKey);
         return outcome.passed ? outcome.response : challengePage(request, ip, turnstile.siteKey, outcome.back);
     }
-    if (isAllowed(settings, ip, request.url)) {
+    if (isAllowed(settings, ip, request.url, request.headers.keys())) {
         return forward(request, undefined);
     }
     if (turnstile !== undefined && isPreflight(request)) {

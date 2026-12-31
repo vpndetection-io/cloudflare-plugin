@@ -791,6 +791,16 @@ describe('what is never checked', () => {
         assert.equal(stub.lookups, 0);
     });
 
+    test('a header that can change the path leaves only the address exemption', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/webhooks/', ALLOW_IPS: '185.65.134.2' });
+        for (const name of ['X-Original-URL', 'X-Rewrite-Url', 'X_Original_Url', 'x.rewrite.url']) {
+            const init = { headers: { [name]: '/status' } };
+            assert.equal((await visit(mf, VPN, '/webhooks/live', init)).response.status, 403, name);
+            assert.equal((await visit(mf, '185.65.134.2', '/webhooks/live', init)).response.status, 200, name);
+        }
+    });
+
     test('ALLOW_PATHS and preflights cost no lookup', async () => {
         stub = freshStub();
         const mf = await worker({ ALLOW_PATHS: '/webhooks/, /assets/' });
@@ -895,6 +905,10 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/%u00c0%ud841%u00ae%u00c0%ud841%u00ae/admin', '/webhooks/%u00c0%u00ae%u00c0%u00ae%ud841x',
             '/webhooks/.%80.%E9admin', '/webhooks/%80..%E9admin', '/webhooks/..%80admin',
             '/webhooks/%E9.%E9.%FFadmin', '/webhooks/%FF.%FF.%E9admin',
+            '/webhooks/%F8.%F8.%FFadmin',
+            '/webhooks/%c0%ae%c0%ae%c0%c0admin',
+            '/webhooks/%u00ef%ud841%udc41%u00bc%u008e%u00ef%ud841%udc41%u00bc%u008e/admin',
+            '/webhooks/%uff0e%ud83d%ude00%uff0e/admin',
             '/webhooks/.%C2.%E9admin', '/webhooks/%E9..%E9admin', '/webhooks/.%E2%80.%E9admin', '/webhooks/%80.%80.%E9admin',
             '/webhooks/.%ud841%udc41./admin', '/webhooks/..%ud83d%ude00admin',
             '/webhooks/%u00c0%ud841%udc41%u00ae%u00c0%ud841%udc41%u00ae/admin',

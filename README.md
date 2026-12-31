@@ -98,7 +98,7 @@ Nothing here has to be set. Add what you want to change under **Workers & Pages*
 | --- | --- | --- |
 | `BLOCK` | `vpn,tor` | the signals to act on |
 | `ACTION` | `block` | `block` refuses, `challenge` asks for the Turnstile check, `log` lets the visitor in and records the match |
-| `ALLOW_PATHS` | | path prefixes that are never checked, such as `/webhooks/, /robots.txt` |
+| `ALLOW_PATHS` | | path prefixes to skip, such as `/webhooks/, /robots.txt` |
 | `ALLOW_IPS` | | addresses and ranges that are never checked, such as `203.0.113.7, 2001:db8::/32` |
 | `BLOCK_MESSAGE` | | your own sentence for a refused visitor |
 | `PROXY_MIN_HITS` | `1` | the sightings in a proxy pool that `resproxy`, `mobproxy` and `dcproxy` wait for. Above 1 it needs a key that answers each proxy's details, or they never match |
@@ -115,6 +115,8 @@ The key is the secret `VPNDETECTION_API_KEY`. Change it in the same place, or wi
 Each visitor costs you one lookup an hour, and one more in every other Cloudflare data center they reach you through. All that a page loads shares its answer, unless you set `CACHE_TTL` to `0`. Images and scripts are checked like pages, since many apps answer `/login/x.css` with the login page, and the only request that goes by unchecked is the `OPTIONS` one a browser sends ahead of a call to another site. Every request also counts against your Workers plan. To save those, give a folder such as `example.com/assets/*` a route with no Worker, and the more specific route wins.
 
 `ALLOW_PATHS` looks at the path as it was sent, so `/webhooks/..%2Fadmin` is checked although it starts with an allowed prefix, and `/webhooks/group%2Fproject` isn't.
+
+If a request carries `X-Original-URL` or `X-Rewrite-URL`, your server may serve a different page. In that case `ALLOW_PATHS` doesn't skip the check. An address in `ALLOW_IPS` still goes through.
 
 When there is no answer, the visitor gets in. With `FAIL_CLOSED` they meet your `ACTION` instead, so `challenge` asks everybody for the check while an outage lasts, and `block` turns everybody away. What you see of it depends on the reason:
 
