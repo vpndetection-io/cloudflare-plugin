@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.14 - 2026-12-31
+
+### Fixes
+
+- Look up one more spelling of a path that can step out of `ALLOW_PATHS`, such as `/webhooks/%E9.%E9.%FFadmin`. It was let through with no lookup, though some servers read the parent folder in it. A file name whose initials are written in KOI8-R can be looked up now too ([`9ebcb24`](https://github.com/vpndetection-io/cloudflare-plugin/commit/9ebcb24760560441511d17df10f9e100a194a945))
+
 ## 1.5.13 - 2026-12-30
 
 ### Fixes
