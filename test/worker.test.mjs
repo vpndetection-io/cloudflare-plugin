@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
@@ -138,9 +138,11 @@ async function outbound(request) {
     return new Response('unexpected request', { status: 599 });
 }
 
+// Each Worker ends with the test that made it, passed or failed: kept to the end of the suite, some hundred
+// workerd processes ran at once.
 const workers = [];
-after(async () => {
-    await Promise.all(workers.map((mf) => mf.dispose()));
+afterEach(async () => {
+    await Promise.all(workers.splice(0).map((mf) => mf.dispose()));
 });
 
 // `prelude` runs in the Worker ahead of its own code.
