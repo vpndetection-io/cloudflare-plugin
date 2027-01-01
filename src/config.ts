@@ -143,6 +143,8 @@ export function parseEnv(env: Env): Parsed {
 // the end of the path to another, so any number may stand between two characters and after the last. After a lone dot it is
 // no end, since `. Notes.txt` steps nowhere.
 const DOTS = /(?:^|[/\\])\0*\.\0*(?:\.\0*(?:[/\\;?#\0]|$)|[/\\;?#]|$)/;
+// Only the first segment can finish a dot that the configured prefix began.
+const FIRST_DOT = /^\0*\.\0*(?:[/\\;?#]|$)/;
 // A step up alone, for a text read more loosely: `\xc9./x` with its stray byte out is no step in place, nor is `50%if./b`,
 // where `%if` is a slash to a decoder that counts on past F.
 const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)/;
@@ -162,10 +164,10 @@ const LETTERS = new RegExp(LETTER.replaceAll('N', '\\0*'), 'g');
 const STRAYS = new RegExp(`(${LETTER.replaceAll('N', '')})|[\\x80-\\xff]`, 'g');
 // A step up with a stray byte behind it, which a server may read the path no further than. Each is marked by its kind, since
 // `.\x80.\xe9` may lose the one between its dots and end at the other: a first byte, a later one, half of a character past
-// U+FFFF, one that no character starts with any more, and one that none ever did.
-const [FIRST, LATER, HALF, RETIRED, WASTE] = ['\u0100', '\u0101', '\u0102', '\u0103', '\u0104'];
-const MARKS = /[\u0100-\u0104]/g;
-const CUT_STEP = /(^|[/\\])([\0\u0100-\u0104]*)\.([\0\u0100-\u0104]*)\.\0*([\u0100-\u0104])/g;
+// U+FFFF, a retired five- or six-byte lead, a byte that never started a character, or a lead above the Unicode limit.
+const [FIRST, LATER, HALF, RETIRED, WASTE, TOO_HIGH] = ['\u0100', '\u0101', '\u0102', '\u0103', '\u0104', '\u0105'];
+const MARKS = /[\u0100-\u0105]/g;
+const CUT_STEP = /(^|[/\\])([\0\u0100-\u0105]*)\.([\0\u0100-\u0105]*)\.\0*([\u0100-\u0105])/g;
 // The first byte of a character with another's behind it, which a server may drop: `%c0%c0%ae` is a dot too.
 const LONE_LEADS = /[\xc0-\xff]\0*(?=[\xc0-\xff])/g;
 // The bytes that UTF-8 never had a use for, which one may drop too: `%c0%ff%ae`. And with them those of its five and six
@@ -179,6 +181,8 @@ const HIGH = '\\0*([\\0\\x01@A\\x80\\x81\\xc0\\xc1])';
 const overlong = (none: string, high: string, last: string) => new RegExp(
     `(?:([\\xc0\\xc1])|\\xe0${high}|\\xf0${none}${high}|\\xf8(?:${none}){2}${high}|\\xfc(?:${none}){3}${high})[\\0\\u0102]*(${last})`, 'g');
 const OVERLONG = overlong(NONE, HIGH, '[^\\0\\u0102]');
+// Some decoders check only the final byte.
+const OVERLONG_LAST = overlong(NONE, HIGH, '[\\x80-\\xbf]');
 // And one that checks every later byte, so a stray `%c0` or `%e0%41` behind two dots is left for a server to end at.
 const OVERLONG_ALONE = overlong('\\0*\\x80', '\\0*([\\x80\\x81])', '[\\x80-\\xbf]');
 
@@ -244,6 +248,9 @@ function markOf(byte: string): string {
     if (byte < '\xf5') {
         return FIRST;
     }
+    if (byte < '\xf8') {
+        return TOO_HIGH;
+    }
     return byte < '\xfe' ? RETIRED : WASTE;
 }
 
@@ -286,7 +293,7 @@ const ROUNDS = 6;
  * a look-alike or a stray byte in a file's name. A path with escapes that is too long or too tangled to read through counts
  * as leading out.
  */
-function leadsOut(rest: string): boolean {
+function leadsOut(rest: string, partialSegment: boolean): boolean {
     // With nothing to decode or to fold, a path of any length reads one way.
     if (/^[!-$&-~]*$/.test(rest)) {
         return DOTS.test(rest);
@@ -307,7 +314,7 @@ function leadsOut(rest: string): boolean {
                 return true;
             }
             for (const [read, step] of readings(text, pattern)) {
-                if (step.test(read)) {
+                if (step.test(read) || (partialSegment && FIRST_DOT.test(read))) {
                     return true;
                 }
                 // Without a percent sign, no later round reads it any other way.
@@ -359,7 +366,8 @@ function readings(text: string, step: RegExp): Map<string, RegExp> {
     for (const [each, pattern] of wide) {
         for (const start of dropped(each)) {
             const folded = fold(start);
-            for (const read of [folded, cutShort(folded, OVERLONG), cutShort(folded, OVERLONG_ALONE)]) {
+            for (const read of [folded, cutShort(folded, OVERLONG), cutShort(folded, OVERLONG_LAST),
+                cutShort(folded, OVERLONG_ALONE)]) {
                 keep(steps, read, pattern);
                 keep(steps, shorten(blank(read)), pattern);
             }
@@ -394,18 +402,24 @@ export function isAllowed(
     }
     const path = url.replace(/^[^:]+:\/\/[^/?#\\]*/, '').replace(/[?#].*$/s, '');
     // What stands behind its last slash is judged with what follows, since `/files/.` begins `/files/..%00x` too.
-    const allowedPath = settings.allowPaths.some((prefix) => path.startsWith(prefix)
-        && !leadsOut(path.slice(/^.*(?:[/\\]|%2f|%5c)/is.exec(prefix)?.[0].length ?? 0)));
-    if (!allowedPath) {
-        return false;
-    }
-    // Some servers route by one of these headers and read punctuation such as an underscore as a dash.
-    for (const name of headerNames) {
-        if (/^x[^a-z0-9](?:original|rewrite)[^a-z0-9]url$/i.test(name)) {
+    const allowedPath = settings.allowPaths.some((prefix) => {
+        if (!path.startsWith(prefix)) {
             return false;
         }
+        const start = /^.*(?:[/\\]|%2f|%5c)/is.exec(prefix)?.[0].length ?? 0;
+        return !leadsOut(path.slice(start), start < prefix.length);
+    });
+    return allowedPath && !routesByHeader(headerNames);
+}
+
+/** A server can take the page it serves from these headers, and read any punctuation in their names as a dash. */
+export function routesByHeader(headerNames: Iterable<string>): boolean {
+    for (const name of headerNames) {
+        if (/^(?:x[^a-z0-9](?:original|rewrite)[^a-z0-9]url|(?:x[^a-z0-9])?script[^a-z0-9]name|path[^a-z0-9]info)$/i.test(name)) {
+            return true;
+        }
     }
-    return true;
+    return false;
 }
 
 let searchEngines: (Address4 | Address6)[] | undefined;

@@ -794,11 +794,14 @@ describe('what is never checked', () => {
     test('a header that can change the path leaves only the address exemption', async () => {
         stub = freshStub();
         const mf = await worker({ ALLOW_PATHS: '/webhooks/', ALLOW_IPS: '185.65.134.2' });
-        for (const name of ['X-Original-URL', 'X-Rewrite-Url', 'X_Original_Url', 'x.rewrite.url']) {
+        for (const name of ['X-Original-URL', 'X-Rewrite-Url', 'X_Original_Url', 'x.rewrite.url',
+            'X-Script-Name', 'x_script.name', 'Script-Name', 'SCRIPT_NAME', 'PATH_INFO', 'Path-Info']) {
             const init = { headers: { [name]: '/status' } };
             assert.equal((await visit(mf, VPN, '/webhooks/live', init)).response.status, 403, name);
             assert.equal((await visit(mf, '185.65.134.2', '/webhooks/live', init)).response.status, 200, name);
         }
+        const passed = await visit(mf, CLEAN, '/webhooks/live', { headers: { SCRIPT_NAME: '/status' } });
+        assert.equal(passed.origin?.headers.script_name, '/status', 'and your site still gets the header');
     });
 
     test('ALLOW_PATHS and preflights cost no lookup', async () => {
@@ -906,6 +909,7 @@ globalThis.fetch = async (input, init) => {
             '/webhooks/.%80.%E9admin', '/webhooks/%80..%E9admin', '/webhooks/..%80admin',
             '/webhooks/%E9.%E9.%FFadmin', '/webhooks/%FF.%FF.%E9admin',
             '/webhooks/%F8.%F8.%FFadmin',
+            '/webhooks/%e0%40%ae%e0%40%ae%c0admin', '/webhooks/%F8.%F8.%F5admin',
             '/webhooks/%F5.%F5.%FFadmin',
             '/webhooks/%c0%ae%c0%ae%c0%c0admin',
             '/webhooks/%c0%ae%c0%ae%e0%41%a1admin',
@@ -948,11 +952,16 @@ globalThis.fetch = async (input, init) => {
 
     test('an ALLOW_PATHS entry that ends in a dot begins no step out', async () => {
         stub = freshStub();
-        const mf = await worker({ ALLOW_PATHS: '/files/.' });
-        for (const path of ['/files/..%00x', '/files/..%20x', '/files/..%2Fadmin']) {
+        const mf = await worker({ ALLOW_PATHS: '/files/., /files/%u002e, /files/v1.' });
+        for (const path of [
+            '/files/%u002e%ud83d%ude00/secret', '/files/.%ud83d%ude00/secret', '/files/..%00x', '/files/..%20x',
+            '/files/..%2Fadmin',
+        ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 403, path);
         }
-        for (const path of ['/files/.htaccess', '/files/.%20notes.txt', '/files/...x']) {
+        for (const path of [
+            '/files/.a/%C9./x.pdf', '/files/v1.2/%C9./x.pdf', '/files/.htaccess', '/files/.%20notes.txt', '/files/...x',
+        ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 200, path);
         }
     });
