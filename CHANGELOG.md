@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.16 - 2027-01-01
+
+### Fixes
+
+- Check visitors on a path in `ALLOW_PATHS` when the request carries `X-Script-Name`, `SCRIPT_NAME` or `PATH_INFO`, which can send your site to another page. More ways to write a path that leaves an allowed folder are checked too. ([`c827aa1`](https://github.com/vpndetection-io/cloudflare-plugin/commit/c827aa185db0f525330c7ee2c1f7982c9686a569))
+
 ## 1.5.15 - 2026-12-31
 
 ### Fixes
