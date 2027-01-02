@@ -142,9 +142,14 @@ export function parseEnv(env: Env): Parsed {
 // a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one server and
 // the end of the path to another, so any number may stand between two characters and after the last. After a lone dot it is
 // no end, since `. Notes.txt` steps nowhere.
-const DOTS = /(?:^|[/\\])\0*\.\0*(?:\.\0*(?:[/\\;?#\0]|$)|[/\\;?#]|$)/;
+// A name that ends in two dots counts too: a server that puts a folder in the place of `/assets` opens the one above it for
+// `/assets../admin`.
+const DOTS = /(?:^|[/\\])\0*\.\0*(?:\.\0*(?:[/\\;?#\0]|$)|[/\\;?#]|$)|[^./\\\0]\0*\.\0*\.\0*(?:[/\\;?#]|$)/;
 // Only the first segment can finish a dot that the configured prefix began.
 const FIRST_DOT = /^\0*\.\0*(?:[/\\;?#]|$)/;
+// The same dot with the path ended by a NUL behind it. It is looked for while the NUL is still escaped, since `blank` marks a
+// space with the same byte. A space, a control character or a stray byte in between, which a server may drop, changes nothing.
+const CUT_DOT = /^(?:\.|%2e|%u002e)(?:[\x80-\uffff]|%(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u[0-9a-f]{4}))*(?:%00|%u0000|%c0%80|%e0%80%80)/i;
 // A step up alone, for a text read more loosely: `\xc9./x` with its stray byte out is no step in place, nor is `50%if./b`,
 // where `%if` is a slash to a decoder that counts on past F.
 const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)/;
@@ -298,7 +303,7 @@ function leadsOut(rest: string, partialSegment: boolean): boolean {
     if (/^[!-$&-~]*$/.test(rest)) {
         return DOTS.test(rest);
     }
-    if (rest.length > WORK) {
+    if (rest.length > WORK || (partialSegment && rest.includes('\0'))) {
         return true;
     }
     // A platform hands over a path's raw bytes as they are or as characters.
@@ -314,7 +319,7 @@ function leadsOut(rest: string, partialSegment: boolean): boolean {
                 return true;
             }
             for (const [read, step] of readings(text, pattern)) {
-                if (step.test(read) || (partialSegment && FIRST_DOT.test(read))) {
+                if (step.test(read) || (partialSegment && (FIRST_DOT.test(read) || CUT_DOT.test(read)))) {
                     return true;
                 }
                 // Without a percent sign, no later round reads it any other way.
@@ -407,7 +412,9 @@ export function isAllowed(
             return false;
         }
         const start = /^.*(?:[/\\]|%2f|%5c)/is.exec(prefix)?.[0].length ?? 0;
-        return !leadsOut(path.slice(start), start < prefix.length);
+        // And what follows alone: to a server that puts a folder in the place of `/assets`, `../admin` is all of it.
+        return !leadsOut(path.slice(prefix.length), false)
+            && (start === prefix.length || !leadsOut(path.slice(start), true));
     });
     return allowedPath && !routesByHeader(headerNames);
 }

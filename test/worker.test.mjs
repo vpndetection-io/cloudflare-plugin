@@ -952,17 +952,35 @@ globalThis.fetch = async (input, init) => {
         }
     });
 
+    test('a step out right behind an ALLOW_PATHS entry that ends in a name is no match', async () => {
+        stub = freshStub();
+        const mf = await worker({ ALLOW_PATHS: '/assets' });
+        for (const path of [
+            '/assets../admin', '/assets..%2Fadmin', '/assets%2e%2e/admin', '/assets..', '/assets-v2../admin',
+            '/assets/img../admin', '/assets/img%2e%2e/admin', '/assets/img..;/admin',
+        ]) {
+            assert.equal((await visit(mf, VPN, path)).response.status, 403, path);
+        }
+        for (const path of [
+            '/assets', '/assets/app.js', '/assets-v2/app.js', '/assets.json', '/assets/caf%C3%A9.png', '/assets/wait.../a',
+            '/assets/hm..%20a.txt', '/assets/a..b/c',
+        ]) {
+            assert.equal((await visit(mf, VPN, path)).response.status, 200, path);
+        }
+    });
+
     test('an ALLOW_PATHS entry that ends in a dot begins no step out', async () => {
         stub = freshStub();
         const mf = await worker({ ALLOW_PATHS: '/files/., /files/%u002e, /files/v1.' });
         for (const path of [
             '/files/%u002e%ud83d%ude00/secret', '/files/.%ud83d%ude00/secret', '/files/..%00x', '/files/..%20x',
-            '/files/..%2Fadmin',
+            '/files/..%2Fadmin', '/files/.%00x', '/files/.%2500x', '/files/.%20%00x', '/files/.%80%00x', '/files/.%C0%80x',
         ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 403, path);
         }
         for (const path of [
-            '/files/.a/%C9./x.pdf', '/files/v1.2/%C9./x.pdf', '/files/.htaccess', '/files/.%20notes.txt', '/files/...x',
+            '/files/.a/%C9./x.pdf', '/files/v1.2/%C9./x.pdf', '/files/.htaccess', '/files/.%20notes.txt', '/files/.%20off%25.txt',
+            '/files/...x',
         ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 200, path);
         }
