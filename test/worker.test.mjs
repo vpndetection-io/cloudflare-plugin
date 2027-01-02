@@ -737,6 +737,40 @@ describe('signals', () => {
         assert.equal(await claims('GPTBot/1', 102), 403, 'and the forged one goes on being refused');
     });
 
+    test('what a record has of an address\'s other agents outlasts it too', async () => {
+        const honest = 'price-watch-bot/1.0';
+        const [tag, forged] = [honest, 'GPTBot/1'].map((agent) => createHash('sha256').update(agent).digest('hex').slice(0, 16));
+        const record = JSON.stringify({ agents: [tag, forged], honest: [tag], forged: [forged], until: Date.now() + 100 * 60_000 });
+        stub = freshStub();
+        const claims = await clocked(`Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => minutes >= 92 && minutes < 100 && key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async () => {},
+        } } });`);
+        for (const minutes of [0, 10, 20, 30]) {
+            assert.equal(await claims(`${minutes}-monitor-bot`, minutes), 200);
+        }
+        for (const minutes of [0, 10, 20, 30]) {
+            assert.equal(await claims(`${minutes}-monitor-bot`, 61), 200);
+        }
+        assert.equal(await claims(honest, 93), 200);
+        assert.equal(await claims('GPTBot/1', 102), 403, 'read beside the honest one alone');
+    });
+
+    test('an honest agent is let in where a new record of its address filled up without it', async () => {
+        const honest = 'price-watch-bot/1.0';
+        const tags = ['GPTBot/1', 'b', 'c', 'd'].map((agent) => createHash('sha256').update(agent).digest('hex').slice(0, 16));
+        const record = JSON.stringify({ agents: tags, honest: tags.slice(1), forged: [tags[0]], until: Date.now() + 130 * 60_000 });
+        stub = freshStub();
+        const claims = await clocked(`Object.defineProperty(globalThis, 'caches', { value: { default: {
+            match: async (key) => minutes >= 70 && key.url.includes('/__agents/') ? new Response('${record}') : undefined,
+            put: async () => {},
+        } } });`);
+        assert.equal(await claims(honest, 0), 200);
+        assert.equal(await claims(honest, 59), 200);
+        assert.equal(await claims(honest, 70), 200, 'known as honest here');
+        assert.equal(await claims('another-monitor-bot', 71), 403, 'and one that nobody judged is not');
+    });
+
     test('another copy\'s record clears no agent that this copy found forged', async () => {
         const agent = 'GPTBot/1';
         const tag = createHash('sha256').update(agent).digest('hex').slice(0, 16);

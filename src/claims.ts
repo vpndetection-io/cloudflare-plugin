@@ -112,12 +112,13 @@ export function crawlerClaims(
         memory.set(ip, seen);
     };
     // What a read brings is this copy's from then on, since the next one can fail.
-    const learn = (ip: string, tag: string | undefined, stored: Seen | undefined): Seen => {
+    const learn = (ip: string, stored: Seen | undefined): Seen => {
         const seen = recall(ip, stored);
         if (stored !== undefined && stored.agents.length > 0) {
             remember(ip, seen);
-            if (tag !== undefined && seen.forged.includes(tag)) {
-                judged.note(ip, tag, true);
+            // All of them, and not this visit's alone: the next one may come once the record is over.
+            for (const one of seen.forged) {
+                judged.note(ip, one, true);
             }
             // The honest ones are kept as long, or the address's forged one would speak for them once the record is over. One
             // that this copy knows as forged stays so, whatever another copy's record has.
@@ -130,11 +131,11 @@ export function crawlerClaims(
         return seen;
     };
     // One that takes the cache too long is waited for with no visitor.
-    const consult = async (ip: string, tag: string | undefined, ms: number): Promise<Seen> => {
+    const consult = async (ip: string, ms: number): Promise<Seen> => {
         const key = await keyOf(ip);
-        return learn(ip, tag, await read(key, ms, warn, {
+        return learn(ip, await read(key, ms, warn, {
             onLate: (pending) => waitUntil(read(key, NOTING_WAIT_MS, warn, { pending: pending }).then((slow) => {
-                learn(ip, tag, slow);
+                learn(ip, slow);
             })),
         }));
     };
@@ -157,7 +158,7 @@ export function crawlerClaims(
                 return { agent: userAgent, claim: { ...claim, sent: true, spoofedBefore: false } };
             }
             const tag = await digest(userAgent);
-            const seen = await consult(ip, tag, waitMs);
+            const seen = await consult(ip, waitMs);
             const spoofedBefore = forgedAt(ip, seen);
             if (seen.agents.includes(tag) || seen.agents.length < MAX_AGENTS_PER_ADDRESS) {
                 return {
@@ -165,13 +166,17 @@ export function crawlerClaims(
                     claim: { ...claim, sent: true, spoofedBefore: spoofedBefore },
                 };
             }
+            // One this copy knows as honest is no forgery where the record filled up without it.
+            if (!hidden && !seen.forged.includes(tag) && judged.of(ip).get(tag)?.forged === false) {
+                return { claim: { sent: false, spoofedBefore: false } };
+            }
             return { claim: { ...claim, sent: false, spoofedBefore: spoofedBefore } };
         },
         withheld: async (ip, planned, claim, leftMs) => {
             if (ip === undefined) {
                 return { ...claim, sent: false, spoofedBefore: false };
             }
-            const seen = await consult(ip, planned.tag, Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)));
+            const seen = await consult(ip, Math.max(LEAST_WAIT_MS, Math.min(waitMs, leftMs)));
             const own = planned.tag === undefined ? undefined : judged.of(ip).get(planned.tag)?.forged;
             // Another copy may have found an agent forged since this one last passed it, and this read can fail where `plan`'s didn't.
             // Nor does another copy's record clear one this copy knows as forged.
