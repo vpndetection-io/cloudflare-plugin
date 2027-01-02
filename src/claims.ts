@@ -119,6 +119,13 @@ export function crawlerClaims(
             if (tag !== undefined && seen.forged.includes(tag)) {
                 judged.note(ip, tag, true);
             }
+            // The honest ones are kept as long, or the address's forged one would speak for them once the record is over. One
+            // that this copy knows as forged stays so, whatever another copy's record has.
+            for (const one of seen.honest) {
+                if (judged.of(ip).get(one)?.forged !== true) {
+                    judged.note(ip, one, false);
+                }
+            }
         }
         return seen;
     };
