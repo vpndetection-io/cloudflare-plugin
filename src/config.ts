@@ -159,6 +159,12 @@ const ESCAPED_NUL = `(?:%(?:25)*(?:00|u(?!d[89a-f])[0-9a-f]{2}00)|(?:\\xc0|%(?:2
     + `|(?:\\xf0|%(?:25)*f0)${LATER_BYTE}{3}|(?:\\xf8|%(?:25)*f8)${LATER_BYTE}{4}|(?:\\xfc|%(?:25)*fc)${LATER_BYTE}{5})`;
 const CUT_DOT = new RegExp(`^${DOT}${DROPPED}${ESCAPED_NUL}`, 'i');
 const CUT_NAME = new RegExp(`[^./\\\\]${DOT}${DROPPED}${DOT}${DROPPED}${ESCAPED_NUL}`, 'i');
+// The dots and the NUL can also show only in the round that decodes both, as in `/assets/img%c0%ae%c0%ae%00x`, and then no one
+// reading holds them for the patterns above. So two more things are asked over all of a path's readings: has any held a NUL
+// that was still escaped, and has any had a dot of those end ahead of a blank. A space alone is no NUL: `/assets/hm..%20a.txt`.
+const WRITTEN_NUL = /%(?:25)*\0*(?:0\0*0|u(?:\0*0){4})|(?:\xc0|%(?:25)*c0|(?:\xe0|%(?:25)*e0)(?:\x80|%(?:25)*80)|(?:\xf0|%(?:25)*f0)(?:\x80|%(?:25)*80){2})\0*(?:[\x80@]|%(?:25)*[84]0)/i;
+const DOT_ENDED = /^\0*\.\0/;
+const NAME_ENDED = /[^./\\\0]\0*\.\0*\.\0/;
 // A step up alone, for a text read more loosely: `\xc9./x` with its stray byte out is no step in place, nor is `50%if./b`,
 // where `%if` is a slash to a decoder that counts on past F.
 const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)|[^./\\\0]\0*\.\0*\.\0*(?:[/\\;?#]|$)/;
@@ -318,6 +324,8 @@ function leadsOut(rest: string, partialSegment: boolean): boolean {
     // A platform hands over a path's raw bytes as they are or as characters.
     let texts: [string, RegExp][] = [...new Set([rest.replace(/[^\0-\xff]+/gu, utf8), utf8(rest)])].map((text) => [text, DOTS]);
     const seen = new Set<string>();
+    let hasNul = rest.includes('\0');
+    let endsThere = false;
     let work = 0;
     for (let round = 0; round < ROUNDS; round++) {
         const next: [string, RegExp][] = [];
@@ -328,7 +336,9 @@ function leadsOut(rest: string, partialSegment: boolean): boolean {
                 return true;
             }
             for (const [read, step] of readings(text, pattern)) {
-                if (step.test(read) || CUT_NAME.test(read)
+                hasNul ||= WRITTEN_NUL.test(read);
+                endsThere ||= NAME_ENDED.test(read) || (partialSegment && DOT_ENDED.test(read));
+                if (step.test(read) || CUT_NAME.test(read) || (hasNul && endsThere)
                     || (partialSegment && (FIRST_DOT.test(read) || CUT_DOT.test(read)))) {
                     return true;
                 }

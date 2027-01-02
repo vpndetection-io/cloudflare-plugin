@@ -998,12 +998,13 @@ globalThis.fetch = async (input, init) => {
             '/assets../admin', '/assets..%2Fadmin', '/assets%2e%2e/admin', '/assets..', '/assets-v2../admin',
             '/assets/img../admin', '/assets/img%2e%2e/admin', '/assets/img..;/admin',
             '/assets/img..%E9/admin', '/assets-v2..%80/admin', '/assets/img..%00x', '/assets/img.%20.%00x', '/assets/img%2e%2e%2500x',
+            '/assets/img%c0%ae%c0%ae%00x', '/assets/img%ef%bc%8e%ef%bc%8e%00x', '/assets/img%e2%80%a5%00x', '/assets/img%c0%ae%c0%ae%c0%40x',
         ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 403, path);
         }
         for (const path of [
             '/assets', '/assets/app.js', '/assets-v2/app.js', '/assets.json', '/assets/caf%C3%A9.png', '/assets/wait.../a',
-            '/assets/hm..%20a.txt', '/assets/a..b/c',
+            '/assets/hm..%20a.txt', '/assets/a..b/c', '/assets/a%00b', '/assets/hm..%20a%u4e00.txt',
         ]) {
             assert.equal((await visit(mf, VPN, path)).response.status, 200, path);
         }
