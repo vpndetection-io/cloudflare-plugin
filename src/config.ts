@@ -147,12 +147,21 @@ export function parseEnv(env: Env): Parsed {
 const DOTS = /(?:^|[/\\])\0*\.\0*(?:\.\0*(?:[/\\;?#\0]|$)|[/\\;?#]|$)|[^./\\\0]\0*\.\0*\.\0*(?:[/\\;?#]|$)/;
 // Only the first segment can finish a dot that the configured prefix began.
 const FIRST_DOT = /^\0*\.\0*(?:[/\\;?#]|$)/;
-// The same dot with the path ended by a NUL behind it. It is looked for while the NUL is still escaped, since `blank` marks a
-// space with the same byte. A space, a control character or a stray byte in between, which a server may drop, changes nothing.
-const CUT_DOT = /^(?:\.|%2e|%u002e)(?:[\x80-\uffff]|%(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u[0-9a-f]{4}))*(?:%00|%u0000|%c0%80|%e0%80%80)/i;
+// A NUL that ends the path behind that same dot, or behind the two dots that end a name: `/files/.%00x`, `/assets/img..%00x`.
+// It is looked for while the NUL is still escaped, since `blank` marks a space with the same byte. What a server may drop in
+// between, a space, a control character or a stray byte, changes nothing. Each may be encoded more often than the next.
+// None of it is a dot, or a run of `%u002e` would be gone through from each of its places.
+const DOT = '(?:\\.|%(?:25)*(?:2e|u002e))';
+const DROPPED = '(?:[\\0- \\x7f-\\uffff]|%(?:25)*(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u(?!002e)[0-9a-f]{4}))*';
+const LATER_BYTE = '(?:\\x80|%(?:25)*80)';
+// Half of a character past U+FFFF, `%ude00`, is none, though its last byte is zero.
+const ESCAPED_NUL = `(?:%(?:25)*(?:00|u(?!d[89a-f])[0-9a-f]{2}00)|(?:\\xc0|%(?:25)*c0)${LATER_BYTE}|(?:\\xe0|%(?:25)*e0)${LATER_BYTE}{2}`
+    + `|(?:\\xf0|%(?:25)*f0)${LATER_BYTE}{3}|(?:\\xf8|%(?:25)*f8)${LATER_BYTE}{4}|(?:\\xfc|%(?:25)*fc)${LATER_BYTE}{5})`;
+const CUT_DOT = new RegExp(`^${DOT}${DROPPED}${ESCAPED_NUL}`, 'i');
+const CUT_NAME = new RegExp(`[^./\\\\]${DOT}${DROPPED}${DOT}${DROPPED}${ESCAPED_NUL}`, 'i');
 // A step up alone, for a text read more loosely: `\xc9./x` with its stray byte out is no step in place, nor is `50%if./b`,
 // where `%if` is a slash to a decoder that counts on past F.
-const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)/;
+const STEP_UP = /(?:^|[/\\])\0*\.\0*\.\0*(?:[/\\;?#\0]|$)|[^./\\\0]\0*\.\0*\.\0*(?:[/\\;?#]|$)/;
 const ESCAPE = /%\0*([0-9a-f])\0*([0-9a-f])/gi;
 // `%c0%qf`, as an old decoder reads it that counts on past F.
 const LOOSE_ESCAPE = /%\0*([0-9a-z])\0*([0-9a-z])/gi;
@@ -319,7 +328,8 @@ function leadsOut(rest: string, partialSegment: boolean): boolean {
                 return true;
             }
             for (const [read, step] of readings(text, pattern)) {
-                if (step.test(read) || (partialSegment && (FIRST_DOT.test(read) || CUT_DOT.test(read)))) {
+                if (step.test(read) || CUT_NAME.test(read)
+                    || (partialSegment && (FIRST_DOT.test(read) || CUT_DOT.test(read)))) {
                     return true;
                 }
                 // Without a percent sign, no later round reads it any other way.
