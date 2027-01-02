@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.17 - 2027-01-02
+
+### Fixes
+
+- Check visitors who ask for `/assets../admin` when `ALLOW_PATHS` names `/assets`. A server that maps the path to a folder can open the one above it. A folder name further down that ends in two dots counts too, and so do more ways to end a path early, such as `/files/.%00x`. ([`42b4c5f`](https://github.com/vpndetection-io/cloudflare-plugin/commit/42b4c5fbf1b67eccc761b2a6fdcc923549d865b3)) ([`d95b34f`](https://github.com/vpndetection-io/cloudflare-plugin/commit/d95b34fbe846f292c28cd529a7a3e25ded6e23e1))
+- Let an honest crawler back in where its address had also sent a forged one. Another copy of the Worker could go on refusing it for up to an hour. ([`fc9f108`](https://github.com/vpndetection-io/cloudflare-plugin/commit/fc9f108bca1d61006e9133ce5f3fa6faa99f61d7))
+
 ## 1.5.16 - 2027-01-01
 
 ### Fixes
