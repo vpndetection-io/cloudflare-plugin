@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.5.18 - 2027-01-02
+
+### Fixes
+
+- Check visitors who ask for `/assets/img%c0%ae%c0%ae%00x` when `ALLOW_PATHS` names `/assets`. Some older servers read that as the folder above, and it skipped the check, as it did with full-width dots. ([`415196c`](https://github.com/vpndetection-io/cloudflare-plugin/commit/415196c2d0044a2284145dc22761d51b62fcdb4f))
+- Go on refusing a forged crawler after another copy of the Worker has forgotten it, and let one that is known to be honest back in where its address sent others since ([`50adaa7`](https://github.com/vpndetection-io/cloudflare-plugin/commit/50adaa7e52063be57dc988784f25687d079d7029))
+
 ## 1.5.17 - 2027-01-02
 
 ### Fixes
